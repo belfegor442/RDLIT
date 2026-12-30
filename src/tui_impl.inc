@@ -150,6 +150,8 @@ void tuiEraseLastUtf8(std::string& value) {
 
 std::vector<std::string> tuiLines(std::string_view input, int width) {
     std::vector<std::string> lines;
+    if (width <= 0) return lines;
+
     std::istringstream stream{std::string(input)};
     std::string line;
     while (std::getline(stream, line)) {
@@ -158,21 +160,59 @@ std::vector<std::string> tuiLines(std::string_view input, int width) {
             lines.emplace_back();
             continue;
         }
+
+        // Preserve the original spacing: command output uses indentation and
+        // aligned columns, so tokenizing with operator>> silently corrupted it.
         std::string current;
-        std::istringstream words(line);
-        std::string word;
-        while (words >> word) {
-            if (current.empty()) current = word;
-            else if (tuiColumns(current) + tuiColumns(word) + 1 <= width)
-                current += " " + word;
-            else {
-                lines.push_back(current);
-                current = word;
+        std::size_t position = 0;
+        while (position < line.size()) {
+            const std::size_t tokenStart = position;
+            const bool whitespace = std::isspace(static_cast<unsigned char>(line[position])) != 0;
+            while (position < line.size() &&
+                   (std::isspace(static_cast<unsigned char>(line[position])) != 0) == whitespace) {
+                ++position;
             }
-            if (tuiColumns(current) > width) {
+            const std::string token = line.substr(tokenStart, position - tokenStart);
+            const int tokenWidth = tuiColumns(token);
+
+            if (whitespace) {
+                if (current.empty()) {
+                    // Keep indentation, but never let it consume the full row.
+                    const int keep = std::min(tokenWidth, width - 1);
+                    if (keep > 0) current.assign(token.substr(0, static_cast<std::size_t>(keep)));
+                } else if (tuiColumns(current) + tokenWidth <= width) {
+                    current += token;
+                } else {
+                    lines.push_back(current);
+                    current.clear();
+                }
+                continue;
+            }
+
+            if (tuiColumns(current) + tokenWidth <= width) {
+                current += token;
+                continue;
+            }
+            if (!current.empty()) {
                 lines.push_back(current);
                 current.clear();
             }
+
+            // A single identifier/path can exceed the viewport. Split only
+            // that token at UTF-8 code-point boundaries instead of clipping it.
+            std::size_t chunkStart = 0;
+            int chunkColumns = 0;
+            for (std::size_t i = 0; i < token.size();) {
+                const std::size_t next = tuiNextUtf8(token, i);
+                if (chunkColumns == width) {
+                    lines.push_back(token.substr(chunkStart, i - chunkStart));
+                    chunkStart = i;
+                    chunkColumns = 0;
+                }
+                i = next;
+                ++chunkColumns;
+            }
+            if (chunkStart < token.size()) current = token.substr(chunkStart);
         }
         if (!current.empty()) lines.push_back(current);
     }
@@ -403,6 +443,10 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             break;
         default: break;
         }
+    }
+    if (!state.metricsError.empty()) {
+        lines.emplace_back();
+        lines.push_back("DATA WARNING: " + state.metricsError);
     }
 
     const int textWidth = std::max(10, centerWidth - 4);
