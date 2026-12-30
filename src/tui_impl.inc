@@ -299,6 +299,9 @@ bool tuiRunCommand(TuiState& state, RuntimePaths& paths, const std::string& comm
 
 void tuiDraw(TuiState& state, const RuntimePaths& paths) {
 #ifdef _WIN32
+    static bool hasFrame = false;
+    static int previousWidth = 0;
+    static int previousHeight = 0;
     CONSOLE_SCREEN_BUFFER_INFO info{};
     const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     int width = 100, height = 28;
@@ -318,7 +321,14 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         return;
     }
 
-    std::cout << "\x1b[?25l\x1b[2J\x1b[H";
+    const bool screenChanged = !hasFrame || width != previousWidth || height != previousHeight;
+    if (screenChanged) {
+        std::cout << "\x1b[2J\x1b[H";
+        previousWidth = width;
+        previousHeight = height;
+        hasFrame = true;
+    }
+    std::cout << "\x1b[?25l";
     tuiBox(1, 1, width, 4);
     tuiPut(2, 3, "RDLIT 0.6.1  |  RAW DATA LOCAL INTELLIGENCE TERMINAL", width - 6, Tone::primary);
     tuiPut(3, 3, "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE", width - 6, Tone::muted);
@@ -337,6 +347,17 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     const int statusHeight = std::max(7, contentHeight / 2);
     tuiBox(rightX, contentY, rightWidth, statusHeight, "SYSTEM STATUS");
     tuiBox(rightX, contentY + statusHeight, rightWidth, contentHeight - statusHeight, "QUICK ACTIONS");
+
+    // Repaint panel interiors without clearing the whole terminal. This removes
+    // stale text from longer previous frames while keeping updates flicker-free.
+    for (int panelRow = contentY + 1; panelRow < contentY + contentHeight - 1; ++panelRow) {
+        tuiPut(panelRow, 2, "", leftWidth - 2, Tone::primary);
+        tuiPut(panelRow, centerX + 1, "", centerWidth - 2, Tone::primary);
+        if (panelRow < contentY + statusHeight - 1)
+            tuiPut(panelRow, rightX + 1, "", rightWidth - 2, Tone::primary);
+        else if (panelRow > contentY + statusHeight)
+            tuiPut(panelRow, rightX + 1, "", rightWidth - 2, Tone::primary);
+    }
 
     for (int i = 0; i < kTuiSectionCount; ++i) {
         const int row = contentY + 2 + i;
@@ -728,3 +749,5 @@ void runTerminalUi(RuntimePaths& paths) {
     std::cout << "\x1b[?25h\x1b[?1049l" << std::flush;
 #endif
 }
+
+[executed on device: belfegor442-PC (965bb0b3-d3cd-4c3c-9c38-a27340ff338d)]
