@@ -306,8 +306,17 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         width = info.srWindow.Right - info.srWindow.Left + 1;
         height = info.srWindow.Bottom - info.srWindow.Top + 1;
     }
-    width = std::max(width, 80);
-    height = std::max(height, 24);
+    // The layout is designed for an 80x24 minimum. Do not fake a larger
+    // viewport when the user resizes the console: that writes outside the
+    // visible window and can scroll or corrupt the alternate-screen layout.
+    if (width < 80 || height < 24) {
+        std::cout << "\x1b[?25h\x1b[2J\x1b[H";
+        tuiPut(1, 1, "RDLIT TUI requires at least 80 columns x 24 rows.", std::max(1, width), Tone::warning);
+        if (height > 1)
+            tuiPut(2, 1, "Resize the console to continue.", std::max(1, width), Tone::muted);
+        std::cout.flush();
+        return;
+    }
 
     std::cout << "\x1b[?25l\x1b[2J\x1b[H";
     tuiBox(1, 1, width, 4);
