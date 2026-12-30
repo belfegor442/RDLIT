@@ -1,0 +1,124 @@
+RDLIT 0.6.1
+Release date: 2026-12-25
+
+POST-RELEASE DEVELOPMENT UPDATE
+- Entity resolution now detects possible duplicate names that differ only by
+  case or diacritics. It blocks automatic profile creation and routes the
+  candidate to AI Review; no records are merged automatically.
+- Added tests/entity_resolution_e2e.ps1 for the duplicate-candidate safeguard.
+- The command bar now supports cursor movement and in-place editing: Left/Right,
+  Home/End, Backspace and Delete. UTF-8 characters are moved and deleted as
+  complete code points rather than individual bytes.
+- Long command output is now scrollable inside the workspace instead of being
+  silently cut off at the bottom of the terminal panel.
+- Up/Down move one line; PgUp/PgDn move five lines; Home/End jump to the
+  beginning/end. The viewport reports the visible line range when scrolling.
+- These are in-place application refinements; storage formats, dossier
+  layout and the immutable Raw Data pipeline remain unchanged.
+
+SUMMARY
+RDLIT 0.6.1 replaces fixed category dossier templates with a progressive,
+plain-text person dossier. A dossier starts with the person's name and grows
+only when new evidence-backed attributes are learned.
+
+PRODUCT CHANGES
+- Dossier display format is a normal UTF-8 text list: `Field: Value`.
+- No fixed categories, pre-created attributes, empty placeholders, section
+  headers, or generated `dossier.template.txt` files.
+- New fields remain open-vocabulary. Safe snake_case fact identifiers are
+  rendered as readable labels (for example `radio_license_class` becomes
+  `Radio License Class`).
+- `profile.txt`, `dossier.txt` and `:person show` use the same plain list.
+- Source introductions remain in `sources/`; fact values and exact evidence
+  remain in `facts/` and `facts/history/`; immutable originals remain in Raw
+  Data with SHA-256 manifests. None of that provenance is put into the list.
+- An age may be stored only when it is explicitly stated and grounded in exact
+  source evidence. RDLIT never computes age from a birth date. Computed aliases
+  `age_years`, `current_age` and `years_old` remain rejected.
+- Existing V1/V2 generated templates are removed during dossier refresh; person
+  metadata, fact records, history, source links and Raw Data are not deleted.
+- Local extraction model: `rdlit-extractor:0.1.7`.
+
+VERIFICATION PERFORMED ON 2026-12-25
+- Fresh CMake configure with Visual Studio 17 2022, x64.
+- Clean MSVC Release build completed successfully (MSVC 19.44).
+- CTest: 2/2 tests passed.
+- Local model regression: 13/13 passed; zero known limitations and zero
+  unexpected failures. Includes explicitly stated age and no-derived-age cases.
+- AI application integration passed: UTF-8 capture, explicit age, birth date,
+  origin, contact-introduction provenance, exact Raw Data ID/SHA-256/evidence,
+  idempotent dossier provenance, incremental update, restart, date/negation
+  safeguards and review CLI.
+- Open-vocabulary dynamic E2E passed: 15 established attributes, custom fields
+  including radio_license_class, flat dossier rendering and secret redaction.
+- Additional AI dossier attribute audit passed with explicit age, 13 Raw Data
+  inputs, human-readable `Field: Value` output and pre-commit secret redaction.
+- Filesystem self-test includes 100 profiles, 500 facts, 100 Raw Data sources,
+  100 dossiers, 1,000 positive introduction samples and 1,500 safety negatives.
+- Integration tests now use UTF-8 BOM for Windows PowerShell 5.1 so accented
+  source text is preserved before ingestion.
+
+----------------------------------------
+
+RDLIT 0.6.0
+Release date: 2026-12-24
+
+SUMMARY
+RDLIT 0.6.0 consolidates the local extraction pipeline and introduces
+open-vocabulary contact facts while keeping evidence validation and filesystem
+safety in the C++ application.
+
+PRODUCT CHANGES
+- Dynamic fact fields: concrete attributes outside the known catalogue can be
+  stored with safe lowercase snake_case identifiers.
+- Dynamic dossier rendering: additional fields appear under
+  [ADDITIONAL_ATTRIBUTES], and :person show includes verified dynamic values.
+- Filesystem path safety: identifiers are restricted to 1-63 ASCII
+  snake_case characters; path separators, traversal strings and Windows
+  reserved names are rejected.
+- Persistence boundary: field identifiers and fact semantics are revalidated
+  before filesystem writes.
+- Derived age protection: age, age_years, current_age and years_old are
+  rejected as persisted fields. Age is calculated from validated birth_date.
+- Local model updated to rdlit-extractor:0.1.6.
+- Model setup script now creates the exact model tag expected by the app and
+  fails clearly when the local base model or Ollama executable is missing.
+- README, architecture and test instructions synchronized to 0.6.0.
+
+MODEL
+- Base: qwen3:4b-instruct-2507-q4_K_M
+- RDLIT model: rdlit-extractor:0.1.6
+- Prompt: models/RDLIT_SYSTEM_PROMPT.txt (0.1.6)
+- Customization is an Ollama Modelfile/prompt layer; there is no neural
+  weight fine-tuning and model weights are not distributed in source.
+
+VERIFICATION PERFORMED ON 2026-12-24
+- Clean CMake configure: Visual Studio 17 2022, x64.
+- MSVC Release build completed successfully.
+- CTest: 2/2 tests passed.
+- Model-only regression: 11/11 passed, zero known limitations and zero
+  unexpected failures.
+- AI application integration passed: UTF-8 capture, birth date, origin,
+  contact-introduction provenance, exact Raw Data ID/SHA-256/evidence,
+  idempotent dossier provenance, incremental update, restart, date/negation
+  safeguards and review CLI.
+- Open-vocabulary attribute E2E passed: 14 established attributes, additional
+  generated fields including radio_license_class, dossier rendering and
+  synthetic-secret redaction.
+- Filesystem self-test covers 100 profiles, 500 facts, 100 Raw Data sources,
+  100 dossiers, 1,000 positive introduction samples and 1,500 safety negatives.
+- Additional persistence regression verifies a custom field, path-traversal
+  rejection and non-persistence of derived age.
+
+INSTALLATION
+1. Install Ollama and ensure qwen3:4b-instruct-2507-q4_K_M exists locally.
+2. Run models\build_rdlit_model.ps1 to create rdlit-extractor:0.1.6.
+3. Start Ollama with ollama serve.
+4. Launch build-v060-final\Release\RDLIT.exe.
+
+LIMITATIONS
+Terminal text ingestion only. No file/URL/multimedia ingestion, OCR,
+transcription, organization CRUD, multi-process locking, transaction journal,
+encryption or schema migration framework. Local AI output remains
+probabilistic; C++ validation and AI Review reduce but do not eliminate
+semantic errors. Files are not encrypted.
