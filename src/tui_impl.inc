@@ -1,0 +1,677 @@
+// RDLIT interactive console UI. Included inside the main translation unit's
+// anonymous namespace; the command handlers and storage APIs remain unchanged.
+struct TuiState {
+    int section = 0;
+    bool workspaceFocus = false;
+    bool editingCommand = false;
+    bool running = true;
+    std::size_t selectedPerson = 0;
+    std::size_t selectedInput = 0;
+    std::string command;
+    std::size_t commandCursor = 0;
+    std::string result;
+    std::string resultTitle;
+    std::size_t resultScroll = 0;
+    std::vector<rdlit::PersonRecord> people;
+    std::vector<rdlit::RawInputRecord> inputs;
+    std::size_t rawFiles = 0;
+    bool aiReady = false;
+    std::string metricsError;
+};
+
+constexpr const char* kTuiSections[] = {
+    "Overview", "Contacts", "Raw Inputs", "Review Queue",
+    "Raw Data", "Local Model", "Storage", "Help", "Exit"
+};
+constexpr int kTuiSectionCount = 9;
+
+bool tuiHasInteractiveConsole() {
+#ifdef _WIN32
+    DWORD inputMode = 0, outputMode = 0;
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_SCREEN_BUFFER_INFO screen{};
+    return input != INVALID_HANDLE_VALUE && output != INVALID_HANDLE_VALUE &&
+        input != nullptr && output != nullptr &&
+        GetConsoleMode(input, &inputMode) != 0 &&
+        GetConsoleMode(output, &outputMode) != 0 &&
+        GetConsoleScreenBufferInfo(output, &screen) != 0 &&
+        screen.srWindow.Right - screen.srWindow.Left + 1 >= 80 &&
+        screen.srWindow.Bottom - screen.srWindow.Top + 1 >= 24;
+#else
+    return false;
+#endif
+}
+
+std::string tuiFit(std::string_view value, int columns) {
+    if (columns <= 0) return {};
+    std::string result;
+    result.reserve(value.size() + static_cast<std::size_t>(columns));
+    int used = 0;
+    for (std::size_t i = 0; i < value.size() && used < columns;) {
+        const unsigned char c = static_cast<unsigned char>(value[i]);
+        if (c == '\t') {
+            const int spaces = std::min(4, columns - used);
+            result.append(static_cast<std::size_t>(spaces), ' ');
+            used += spaces;
+            ++i;
+            continue;
+        }
+        if (c < 0x20 && c != '\t') {
+            ++i;
+            continue;
+        }
+        std::size_t bytes = 1;
+        if ((c & 0xE0) == 0xC0) bytes = 2;
+        else if ((c & 0xF0) == 0xE0) bytes = 3;
+        else if ((c & 0xF8) == 0xF0) bytes = 4;
+        bytes = std::min(bytes, value.size() - i);
+        result.append(value.substr(i, bytes));
+        i += bytes;
+        ++used;
+    }
+    if (used < columns) result.append(static_cast<std::size_t>(columns - used), ' ');
+    return result;
+}
+
+std::string tuiStripAnsi(std::string_view input) {
+    std::string output;
+    output.reserve(input.size());
+    for (std::size_t i = 0; i < input.size();) {
+        if (static_cast<unsigned char>(input[i]) == 0x1B && i + 1 < input.size() && input[i + 1] == '[') {
+            i += 2;
+            while (i < input.size()) {
+                const unsigned char c = static_cast<unsigned char>(input[i++]);
+                if (c >= 0x40 && c <= 0x7E) break;
+            }
+        } else {
+            output.push_back(input[i++]);
+        }
+    }
+    return output;
+}
+
+int tuiColumns(std::string_view value) {
+    int columns = 0;
+    for (unsigned char c : value) {
+        if ((c & 0xC0) != 0x80) ++columns;
+    }
+    return columns;
+}
+
+void tuiAppendWide(std::string& output, wchar_t character, wchar_t& pendingHighSurrogate) {
+#ifdef _WIN32
+    std::wstring units;
+    if (pendingHighSurrogate != 0) {
+        if (character >= 0xDC00 && character <= 0xDFFF) {
+            units.push_back(pendingHighSurrogate);
+            units.push_back(character);
+            pendingHighSurrogate = 0;
+        } else {
+            pendingHighSurrogate = 0;
+        }
+    }
+    if (units.empty()) {
+        if (character >= 0xD800 && character <= 0xDBFF) {
+            pendingHighSurrogate = character;
+            return;
+        }
+        if (character >= 0xDC00 && character <= 0xDFFF) return;
+        units.push_back(character);
+    }
+    char encoded[4]{};
+    const int count = WideCharToMultiByte(CP_UTF8, 0, units.data(),
+        static_cast<int>(units.size()), encoded, static_cast<int>(sizeof(encoded)), nullptr, nullptr);
+    if (count > 0) output.append(encoded, static_cast<std::size_t>(count));
+#else
+    (void)output; (void)character; (void)pendingHighSurrogate;
+#endif
+}
+
+std::size_t tuiPreviousUtf8(std::string_view value, std::size_t position) {
+    position = std::min(position, value.size());
+    if (position == 0) return 0;
+    std::size_t start = position - 1;
+    while (start > 0 && (static_cast<unsigned char>(value[start]) & 0xC0) == 0x80) --start;
+    return start;
+}
+
+std::size_t tuiNextUtf8(std::string_view value, std::size_t position) {
+    position = std::min(position, value.size());
+    if (position >= value.size()) return value.size();
+    std::size_t next = position + 1;
+    while (next < value.size() && (static_cast<unsigned char>(value[next]) & 0xC0) == 0x80) ++next;
+    return next;
+}
+
+void tuiEraseLastUtf8(std::string& value) {
+    value.erase(tuiPreviousUtf8(value, value.size()));
+}
+
+std::vector<std::string> tuiLines(std::string_view input, int width) {
+    std::vector<std::string> lines;
+    std::istringstream stream{std::string(input)};
+    std::string line;
+    while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) {
+            lines.emplace_back();
+            continue;
+        }
+        std::string current;
+        std::istringstream words(line);
+        std::string word;
+        while (words >> word) {
+            if (current.empty()) current = word;
+            else if (tuiColumns(current) + tuiColumns(word) + 1 <= width)
+                current += " " + word;
+            else {
+                lines.push_back(current);
+                current = word;
+            }
+            if (tuiColumns(current) > width) {
+                lines.push_back(current);
+                current.clear();
+            }
+        }
+        if (!current.empty()) lines.push_back(current);
+    }
+    return lines;
+}
+
+void tuiPut(int row, int column, std::string_view value, int width, Tone tone = Tone::primary, bool selected = false) {
+    std::cout << "\x1b[" << row << ';' << column << 'H';
+    const std::string fitted = tuiFit(value, width);
+    if (selected) std::cout << "\x1b[30;102m" << fitted << "\x1b[0m";
+    else std::cout << g_terminal.paint(tone, fitted);
+}
+
+void tuiBox(int x, int y, int width, int height, std::string_view title = {}) {
+    if (width < 3 || height < 2) return;
+    const std::string horizontal(static_cast<std::size_t>(width - 2), '-');
+    tuiPut(y, x, "+" + horizontal + "+", width, Tone::muted);
+    for (int row = 1; row < height - 1; ++row) {
+        tuiPut(y + row, x, "|", 1, Tone::muted);
+        tuiPut(y + row, x + width - 1, "|", 1, Tone::muted);
+    }
+    tuiPut(y + height - 1, x, "+" + horizontal + "+", width, Tone::muted);
+    if (!title.empty() && width > 8) {
+        const std::string caption = " " + std::string(title) + " ";
+        tuiPut(y, x + 2, caption, std::min(static_cast<int>(caption.size()), width - 4), Tone::primary);
+    }
+}
+
+void tuiRefresh(TuiState& state, const RuntimePaths& paths) {
+    state.metricsError.clear();
+    state.people = rdlit::listPeople(paths.storage.persons, state.metricsError);
+    std::string inputError;
+    state.inputs = rdlit::listRawInputs(paths.storage.rawInbox, inputError);
+    if (state.metricsError.empty()) state.metricsError = inputError;
+    state.rawFiles = rdlit::countFiles(paths.storage.rawData);
+    state.aiReady = paths.aiEnabled && paths.aiBackend == "ollama" &&
+        rdlit::isLocalOllamaAvailable(paths.aiModel);
+    if (state.selectedPerson >= state.people.size()) state.selectedPerson = state.people.empty() ? 0 : state.people.size() - 1;
+    if (state.selectedInput >= state.inputs.size()) state.selectedInput = state.inputs.empty() ? 0 : state.inputs.size() - 1;
+}
+
+bool tuiRunCommand(TuiState& state, RuntimePaths& paths, const std::string& command) {
+    const bool interactiveCapture = lower(trim(command)).rfind(":capture", 0) == 0;
+    bool keepRunning = true;
+    if (interactiveCapture) {
+        // Multiline capture reads from stdin and must show its live prompt.
+        // Leave the alternate screen while the original capture workflow runs.
+        std::cout << "\x1b[?25h\x1b[?1049l" << std::flush;
+        try {
+            keepRunning = handleCommand(command, paths);
+        } catch (const std::exception& error) {
+            std::cout << "[UI ERROR] " << error.what() << "\n";
+        } catch (...) {
+            std::cout << "[UI ERROR] Unexpected command failure.\n";
+        }
+        std::cout << "\nPress any key to return to RDLIT..." << std::flush;
+#ifdef _WIN32
+        _getch();
+#endif
+        std::cout << "\x1b[?1049h\x1b[?25l" << std::flush;
+        state.result = "Multiline capture finished. Its full result was displayed in the terminal.";
+    } else {
+        std::ostringstream captured;
+        auto* previous = std::cout.rdbuf(captured.rdbuf());
+        try {
+            keepRunning = handleCommand(command, paths);
+        } catch (const std::exception& error) {
+            std::cout << "[UI ERROR] " << error.what() << "\n";
+        } catch (...) {
+            std::cout << "[UI ERROR] Unexpected command failure.\n";
+        }
+        std::cout.rdbuf(previous);
+        state.result = tuiStripAnsi(captured.str());
+    }
+    state.resultTitle = command;
+    state.resultScroll = 0;
+    if (!keepRunning) state.running = false;
+    state.command.clear();
+    state.commandCursor = 0;
+    state.editingCommand = false;
+    tuiRefresh(state, paths);
+    return keepRunning;
+}
+
+void tuiDraw(TuiState& state, const RuntimePaths& paths) {
+#ifdef _WIN32
+    CONSOLE_SCREEN_BUFFER_INFO info{};
+    const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    int width = 100, height = 28;
+    if (GetConsoleScreenBufferInfo(output, &info)) {
+        width = info.srWindow.Right - info.srWindow.Left + 1;
+        height = info.srWindow.Bottom - info.srWindow.Top + 1;
+    }
+    width = std::max(width, 80);
+    height = std::max(height, 24);
+
+    std::cout << "\x1b[?25l\x1b[2J\x1b[H";
+    tuiBox(1, 1, width, 4);
+    tuiPut(2, 3, "RDLIT 0.6.1  |  RAW DATA LOCAL INTELLIGENCE TERMINAL", width - 6, Tone::primary);
+    tuiPut(3, 3, "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE", width - 6, Tone::muted);
+
+    const int contentY = 5;
+    const int footerY = height - 3;
+    const int contentHeight = footerY - contentY;
+    const int leftWidth = std::max(18, std::min(22, width / 5));
+    const int rightWidth = std::max(22, width / 4);
+    const int centerWidth = width - leftWidth - rightWidth - 2;
+    const int centerX = leftWidth + 2;
+    const int rightX = centerX + centerWidth + 1;
+
+    tuiBox(1, contentY, leftWidth, contentHeight, "NAVIGATION");
+    tuiBox(centerX, contentY, centerWidth, contentHeight, kTuiSections[state.section]);
+    const int statusHeight = std::max(7, contentHeight / 2);
+    tuiBox(rightX, contentY, rightWidth, statusHeight, "SYSTEM STATUS");
+    tuiBox(rightX, contentY + statusHeight, rightWidth, contentHeight - statusHeight, "QUICK ACTIONS");
+
+    for (int i = 0; i < kTuiSectionCount; ++i) {
+        const int row = contentY + 2 + i;
+        if (row >= contentY + contentHeight - 2) break;
+        std::string label = (i == state.section ? "> " : "  ") + std::string(kTuiSections[i]);
+        tuiPut(row, 2, label, leftWidth - 2, i == state.section ? Tone::primary : Tone::muted,
+            i == state.section && !state.workspaceFocus);
+    }
+    tuiPut(contentY + contentHeight - 2, 2, "TAB: switch focus", leftWidth - 2, Tone::muted);
+
+    std::vector<std::string> lines;
+    std::string title = kTuiSections[state.section];
+    if (!state.result.empty()) {
+        title = "COMMAND RESULT";
+        lines.push_back("> " + state.resultTitle);
+        lines.emplace_back();
+        auto resultLines = tuiLines(state.result, std::max(12, centerWidth - 5));
+        lines.insert(lines.end(), resultLines.begin(), resultLines.end());
+    } else {
+        switch (state.section) {
+        case 0:
+            lines = {
+                "RDLIT WORKSPACE",
+                "A local-first terminal for raw data, contacts and evidence-backed records.",
+                "",
+                "WORKSPACE SUMMARY",
+                "Contacts      : " + std::to_string(state.people.size()),
+                "Raw inputs    : " + std::to_string(state.inputs.size()),
+                "Raw Data files: " + std::to_string(state.rawFiles),
+                "Storage       : " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"),
+                "Local model   : " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"),
+                "",
+                "Select a section on the left or enter a command below.",
+                "Raw text is saved before local AI interpretation."
+            };
+            break;
+        case 1: {
+            lines = {"CONTACT RECORDS", "Select a person and press Enter to inspect the dossier.", ""};
+            if (state.people.empty()) lines.push_back("No contacts stored.");
+            const std::size_t visiblePeople = static_cast<std::size_t>(std::max(4, contentHeight - 7));
+            const std::size_t firstPerson = state.selectedPerson >= visiblePeople ? state.selectedPerson - visiblePeople + 1 : 0;
+            for (std::size_t i = firstPerson; i < state.people.size() && i < firstPerson + visiblePeople; ++i) {
+                lines.push_back((i == state.selectedPerson ? "> " : "  ") +
+                    state.people[i].name + "  [" + state.people[i].id + "]");
+            }
+            if (state.people.size() > visiblePeople)
+                lines.push_back("Showing " + std::to_string(firstPerson + 1) + "-" +
+                    std::to_string(std::min(firstPerson + visiblePeople, state.people.size())) +
+                    " of " + std::to_string(state.people.size()));
+            break;
+        }
+        case 2: {
+            lines = {"RAW INPUT QUEUE", "Committed source text and integrity metadata.", ""};
+            if (state.inputs.empty()) lines.push_back("No raw inputs stored.");
+            const std::size_t visibleInputs = static_cast<std::size_t>(std::max(4, contentHeight - 7));
+            const std::size_t firstInput = state.selectedInput >= visibleInputs ? state.selectedInput - visibleInputs + 1 : 0;
+            for (std::size_t i = firstInput; i < state.inputs.size() && i < firstInput + visibleInputs; ++i) {
+                const auto& item = state.inputs[i];
+                lines.push_back((i == state.selectedInput ? "> " : "  ") + item.id +
+                    "  |  " + item.processingState + "  |  " + std::to_string(item.originalBytes) + " bytes");
+            }
+            if (state.inputs.size() > visibleInputs)
+                lines.push_back("Showing " + std::to_string(firstInput + 1) + "-" +
+                    std::to_string(std::min(firstInput + visibleInputs, state.inputs.size())) +
+                    " of " + std::to_string(state.inputs.size()));
+            break;
+        }
+        case 3:
+            lines = {"HUMAN REVIEW QUEUE", "Review items are read-only until explicitly handled.", "",
+                "Press Enter to load the current queue (:review list)."};
+            break;
+        case 4:
+            lines = {"RAW DATA INVENTORY", "Files: " + std::to_string(state.rawFiles), "",
+                "Root: " + pathToUtf8(paths.storage.rawData), "",
+                "Press Enter to scan the inventory. File contents are not opened."};
+            break;
+        case 5:
+            lines = {"LOCAL AI CONFIGURATION", "Backend : " + paths.aiBackend,
+                "Model   : " + paths.aiModel,
+                "Enabled : " + std::string(paths.aiEnabled ? "yes" : "no"),
+                "Status  : " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"), "",
+                "Inference endpoint is loopback-only. No remote API is configured.",
+                "Press Enter to inspect full model configuration."};
+            break;
+        case 6:
+            lines = {"FILESYSTEM STORAGE", "State : " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"),
+                "Root  : " + pathToUtf8(paths.storage.root), "",
+                "Personas       : " + pathToUtf8(paths.storage.persons),
+                "Raw Data       : " + pathToUtf8(paths.storage.rawData),
+                "Raw Inbox      : " + pathToUtf8(paths.storage.rawInbox),
+                "Organizaciones : " + pathToUtf8(paths.storage.organizations),
+                "Registro       : " + pathToUtf8(paths.storage.registry), "",
+                "Press Enter to inspect storage status."};
+            break;
+        case 7:
+            lines = {"KEYBOARD", "Up / Down  : move through the active panel",
+                "Tab        : switch between navigation and workspace",
+                "Enter      : open section or selected record",
+                "F1         : help",
+                "F2         : search contacts",
+                "F3         : multiline raw capture",
+                "F5         : refresh system and storage metrics",
+                "PgUp/PgDn  : page through command results",
+                "Left/Right : move command cursor; Home/End: start/end",
+                "Delete     : remove character after command cursor",
+                "Home/End   : first/last result page when not editing",
+                "Type       : command or raw text in the RDLIT> bar",
+                "Esc        : clear the command line", "",
+                "Existing commands remain available. Use :help for the full reference."};
+            break;
+        case 8:
+            lines = {"EXIT RDLIT", "Press Enter to close the terminal session.", "", "No data is deleted when the application exits."};
+            break;
+        default: break;
+        }
+    }
+
+    const int textWidth = std::max(10, centerWidth - 4);
+    std::vector<std::string> displayLines;
+    for (const auto& sourceLine : lines) {
+        const auto wrapped = tuiLines(sourceLine, textWidth);
+        if (wrapped.empty()) displayLines.emplace_back();
+        else displayLines.insert(displayLines.end(), wrapped.begin(), wrapped.end());
+    }
+    int row = contentY + 2;
+    const int lastRow = contentY + contentHeight - 2;
+    const std::size_t availableRows = static_cast<std::size_t>(std::max(0, lastRow - row));
+    if (!state.result.empty()) {
+        const std::size_t viewportRows = displayLines.size() > availableRows && availableRows > 1
+            ? availableRows - 1 : availableRows;
+        const std::size_t maxScroll = displayLines.size() > viewportRows
+            ? displayLines.size() - viewportRows : 0;
+        state.resultScroll = std::min(state.resultScroll, maxScroll);
+        const std::size_t end = std::min(displayLines.size(), state.resultScroll + viewportRows);
+        for (std::size_t i = state.resultScroll; i < end; ++i) {
+            const auto& line = displayLines[i];
+            Tone tone = Tone::primary;
+            if (line.find("READY") != std::string::npos) tone = Tone::success;
+            else if (line.find("NOT CONNECTED") != std::string::npos || line.find("UNAVAILABLE") != std::string::npos) tone = Tone::warning;
+            else if (line.rfind("> ", 0) == 0) tone = Tone::accent;
+            tuiPut(row++, centerX + 2, line, textWidth, tone);
+        }
+        if (displayLines.size() > availableRows && availableRows > 0) {
+            const std::string hint = "Lines " + std::to_string(state.resultScroll + 1) + "-" +
+                std::to_string(end) + " of " + std::to_string(displayLines.size()) +
+                "  |  PgUp/PgDn scroll";
+            tuiPut(lastRow - 1, centerX + 2, hint, textWidth, Tone::muted);
+        }
+    } else {
+        for (const auto& line : displayLines) {
+            if (row >= lastRow) break;
+            Tone tone = Tone::primary;
+            if (line.find("READY") != std::string::npos) tone = Tone::success;
+            else if (line.find("NOT CONNECTED") != std::string::npos || line.find("UNAVAILABLE") != std::string::npos) tone = Tone::warning;
+            else if (line.rfind("> ", 0) == 0) tone = Tone::accent;
+            tuiPut(row++, centerX + 2, line, textWidth, tone);
+        }
+    }
+
+    const int sx = rightX + 2;
+    const int sw = rightWidth - 4;
+    int sy = contentY + 2;
+    const std::vector<std::pair<std::string, std::string>> metrics = {
+        {"Storage", paths.storageState.ok ? "READY" : "ERROR"},
+        {"Contacts", std::to_string(state.people.size())},
+        {"Raw inputs", std::to_string(state.inputs.size())},
+        {"Raw files", std::to_string(state.rawFiles)},
+        {"Model", state.aiReady ? "READY" : "OFFLINE"}
+    };
+    for (const auto& metric : metrics) {
+        if (sy >= contentY + statusHeight - 1) break;
+        const Tone tone = metric.second == "READY" ? Tone::success :
+            (metric.second == "ERROR" || metric.second == "OFFLINE" ? Tone::warning : Tone::primary);
+        tuiPut(sy++, sx, metric.first + ": " + metric.second, sw, tone);
+    }
+    const int qy = contentY + statusHeight + 1;
+    const std::vector<std::string> actions = {"F1  Help", "F2  Search", "F3  Capture",
+        "F5  Refresh", "TAB Focus", "ENTER Open"};
+    int ay = qy;
+    for (const auto& action : actions) {
+        if (ay >= contentY + contentHeight - 1) break;
+        tuiPut(ay++, sx, action, sw, Tone::accent);
+    }
+
+    tuiPut(footerY, 1, "+" + std::string(static_cast<std::size_t>(width - 2), '-') + "+", width, Tone::muted);
+    tuiPut(footerY + 1, 3, "RDLIT> " + state.command, width - 5, Tone::primary);
+    tuiPut(footerY + 2, 3, "F1 Help   F2 Search   F3 Capture   F5 Refresh   TAB Navigate   ENTER Open   PGUP/PGDN Scroll   HOME/END Jump   ESC Clear", width - 6, Tone::muted);
+    if (state.editingCommand) {
+        const std::string beforeCursor = state.command.substr(0, state.commandCursor);
+        std::cout << "\x1b[?25h\x1b[" << footerY + 1 << ';'
+                  << std::min(width - 2, 10 + tuiColumns(beforeCursor)) << 'H';
+    } else {
+        std::cout << "\x1b[?25l";
+    }
+    std::cout.flush();
+#endif
+}
+
+std::string tuiPrompt(const std::string& label) {
+#ifdef _WIN32
+    std::string value;
+    wchar_t pendingHighSurrogate = 0;
+    std::cout << "\x1b[?25h\x1b[2K\r" << label << std::flush;
+    while (true) {
+        const int key = _getwch();
+        if (key == 13) break;
+        if (key == 27) return {};
+        if (key == 0 || key == 0xE0) { _getwch(); continue; }
+        if (key == 8) {
+            if (!value.empty()) {
+                tuiEraseLastUtf8(value);
+                pendingHighSurrogate = 0;
+                std::cout << "\b \b" << std::flush;
+            }
+        } else if (key >= 32 && key <= 0xFFFF) {
+            const std::size_t before = value.size();
+            tuiAppendWide(value, static_cast<wchar_t>(key), pendingHighSurrogate);
+            if (value.size() > before)
+                std::cout.write(value.data() + before, static_cast<std::streamsize>(value.size() - before)) << std::flush;
+        }
+    }
+    return value;
+#else
+    (void)label;
+    return {};
+#endif
+}
+
+void tuiActivateSection(TuiState& state, RuntimePaths& paths) {
+    state.result.clear();
+    state.resultTitle.clear();
+    switch (state.section) {
+    case 0: break;
+    case 1:
+    case 2: state.workspaceFocus = true; break;
+    case 3: tuiRunCommand(state, paths, ":review list"); break;
+    case 4: tuiRunCommand(state, paths, ":scan"); break;
+    case 5: tuiRunCommand(state, paths, ":model"); break;
+    case 6: tuiRunCommand(state, paths, ":storage"); break;
+    case 7: tuiRunCommand(state, paths, ":help"); break;
+    case 8: state.running = false; break;
+    default: break;
+    }
+}
+
+void runTerminalUi(RuntimePaths& paths) {
+#ifdef _WIN32
+    TuiState state;
+    wchar_t pendingHighSurrogate = 0;
+    tuiRefresh(state, paths);
+    std::cout << "\x1b[?1049h\x1b[?25l";
+    while (state.running) {
+        tuiDraw(state, paths);
+        int key = _getwch();
+        if (key == 0 || key == 0xE0) {
+            const int ext = _getwch();
+            switch (ext) {
+            case 72:
+                if (state.editingCommand) break;
+                if (!state.result.empty()) { state.resultScroll = state.resultScroll > 0 ? state.resultScroll - 1 : 0; break; }
+                if (state.workspaceFocus && state.section == 1 && !state.people.empty())
+                    state.selectedPerson = state.selectedPerson == 0 ? 0 : state.selectedPerson - 1;
+                else if (state.workspaceFocus && state.section == 2 && !state.inputs.empty())
+                    state.selectedInput = state.selectedInput == 0 ? 0 : state.selectedInput - 1;
+                else if (!state.workspaceFocus) {
+                    state.section = (state.section + kTuiSectionCount - 1) % kTuiSectionCount;
+                    state.result.clear(); state.resultTitle.clear();
+                }
+                break;
+            case 80:
+                if (state.editingCommand) break;
+                if (!state.result.empty()) { ++state.resultScroll; break; }
+                if (state.workspaceFocus && state.section == 1 && !state.people.empty())
+                    state.selectedPerson = std::min(state.selectedPerson + 1, state.people.size() - 1);
+                else if (state.workspaceFocus && state.section == 2 && !state.inputs.empty())
+                    state.selectedInput = std::min(state.selectedInput + 1, state.inputs.size() - 1);
+                else if (!state.workspaceFocus) {
+                    state.section = (state.section + 1) % kTuiSectionCount;
+                    state.result.clear(); state.resultTitle.clear();
+                }
+                break;
+            case 75:
+                if (state.editingCommand) state.commandCursor = tuiPreviousUtf8(state.command, state.commandCursor);
+                else state.workspaceFocus = false;
+                break;
+            case 77:
+                if (state.editingCommand) state.commandCursor = tuiNextUtf8(state.command, state.commandCursor);
+                else state.workspaceFocus = true;
+                break;
+            case 73:
+                if (!state.editingCommand) state.resultScroll = state.resultScroll > 5 ? state.resultScroll - 5 : 0;
+                break; // Page Up
+            case 81:
+                if (!state.editingCommand) state.resultScroll += 5;
+                break; // Page Down
+            case 71:
+                if (state.editingCommand) state.commandCursor = 0;
+                else state.resultScroll = 0;
+                break; // Home
+            case 79:
+                if (state.editingCommand) state.commandCursor = state.command.size();
+                else state.resultScroll = std::numeric_limits<std::size_t>::max();
+                break; // End
+            case 83: // Delete
+                if (state.editingCommand && state.commandCursor < state.command.size()) {
+                    const std::size_t next = tuiNextUtf8(state.command, state.commandCursor);
+                    state.command.erase(state.commandCursor, next - state.commandCursor);
+                }
+                break;
+            case 59: tuiRunCommand(state, paths, ":help"); break; // F1
+            case 60: {
+                const std::string query = tuiPrompt("Search contacts: ");
+                if (!query.empty()) {
+                    std::string escaped;
+                    for (char c : query) {
+                        if (c == '\\' || c == '"') escaped.push_back('\\');
+                        escaped.push_back(c);
+                    }
+                    tuiRunCommand(state, paths, ":person search \"" + escaped + "\"");
+                }
+                break;
+            }
+            case 61: tuiRunCommand(state, paths, ":capture"); break; // F3
+            case 63: state.result.clear(); state.resultTitle.clear(); tuiRefresh(state, paths); break; // F5
+            default: break;
+            }
+            continue;
+        }
+        if (key == 9) { state.workspaceFocus = !state.workspaceFocus; continue; } // Tab
+        if (key == 27) {
+            if (state.editingCommand) {
+                state.command.clear();
+                state.commandCursor = 0;
+                state.editingCommand = false;
+            } else {
+                state.workspaceFocus = false;
+            }
+            continue;
+        }
+        if (key == 13) {
+            if (state.editingCommand) {
+                const std::string command = state.command;
+                tuiRunCommand(state, paths, command);
+            } else if (state.workspaceFocus && state.section == 1 && !state.people.empty()) {
+                tuiRunCommand(state, paths, ":person show " + state.people[state.selectedPerson].id);
+            } else if (state.workspaceFocus && state.section == 2 && !state.inputs.empty()) {
+                tuiRunCommand(state, paths, ":input show " + state.inputs[state.selectedInput].id);
+            } else {
+                tuiActivateSection(state, paths);
+            }
+            continue;
+        }
+        if (key == 8) {
+            if (state.editingCommand && state.commandCursor > 0) {
+                const std::size_t previous = tuiPreviousUtf8(state.command, state.commandCursor);
+                state.command.erase(previous, state.commandCursor - previous);
+                state.commandCursor = previous;
+            }
+            pendingHighSurrogate = 0;
+            continue;
+        }
+        if (key == 3) { state.running = false; continue; } // Ctrl+C
+        if (key >= 32 && key <= 0xFFFF) {
+            if (!state.editingCommand) {
+                state.editingCommand = true;
+                state.command.clear();
+                state.commandCursor = 0;
+            }
+            if (state.command.size() < 2048) {
+                std::string encoded;
+                tuiAppendWide(encoded, static_cast<wchar_t>(key), pendingHighSurrogate);
+                if (!encoded.empty()) {
+                    state.command.insert(state.commandCursor, encoded);
+                    state.commandCursor += encoded.size();
+                }
+            }
+            continue;
+        }
+        if ((key == 'r' || key == 'R') && !state.editingCommand) {
+            state.result.clear();
+            state.resultTitle.clear();
+            tuiRefresh(state, paths);
+        }
+    }
+    std::cout << "\x1b[?25h\x1b[?1049l" << std::flush;
+#endif
+}
