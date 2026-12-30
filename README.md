@@ -1,41 +1,33 @@
-# RDLIT
+# RDLIT — Raw Data Local Intelligence Terminal
 
-**Raw Data Local Intelligence Terminal**
+**Current project version: 0.6.1**  
+Native Windows x64 application written in C++20, built with CMake and MSVC.
 
-RDLIT is a fully local Windows terminal for capturing and preserving raw user input before any analysis.
+RDLIT is a local-first contact intelligence terminal. It commits incoming text as verifiable Raw Data before interpretation, then uses a local Ollama model to propose structured facts. The application validates evidence, attribution and field semantics before persisting records.
 
-## Download
+## Repository contents
 
-The current public test build is **RDLIT 0.3.2**.
+- `src/`, `include/`: C++ application source and headers.
+- `config/`: runtime configuration.
+- `models/`: Ollama Modelfile and system prompt (not model weights).
+- `tests/`: PowerShell integration, regression and safety tests.
+- `training/`: model evaluation, dataset tooling and training scripts.
+- `docs/`: architecture documentation.
+- `RELEASE_NOTES.txt`: release history and 0.6.1 verification notes.
+- `README.txt`: complete product documentation and build/run instructions.
 
-Download RDLIT-0.3.2-win-x64.zip from the latest release:
-https://github.com/belfegor442/RDLIT/releases/latest
+## Build
 
-1. Extract the ZIP.
-2. Run START_RDLIT.bat.
-3. Type :help for the command reference.
+Requirements: Windows 10/11 x64, CMake 3.21+, Visual Studio 2022 with Desktop development with C++, and the Windows SDK.
 
-## Included in 0.3.2
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel 8
+ctest --test-dir build -C Release --output-on-failure
+```
 
-- Colored terminal presentation with a restrained 16-color palette.
-- Automatic single-line text capture.
-- Multiline capture with :capture, :end and :cancel.
-- Optional user context stored separately from the original.
-- Filesystem-based entries with versioned manifests.
-- SHA-256 integrity verification.
-- Input listing, reading and verification.
-- Person record add/list/show/search/edit commands.
+## Privacy and repository scope
 
-## Offline operation
+Runtime contact records, local model weights, virtual environments, caches, build directories and generated binaries are not stored in this source repository. RDLIT uses local inference through Ollama; it does not require a remote AI API.
 
-The application contains no network client, cloud backend, remote AI API or automatic model download. It does not require an internet connection to run.
-
-## Limitations
-
-This build captures text from the terminal. File import, links, images, audio, video, OCR, transcription, local AI, semantic search, organizations and relationships are not implemented. Files are not encrypted.
-
-This is the first public test build, not a hardened production security product.
-
-## Data
-
-The initial workspace is created beside the application in data/Contactos. Use :storage to inspect the location or :storage set "PATH" to change it. Changing the storage path does not move or delete the previous data.
+See [README.txt](README.txt), [architecture](docs/ARCHITECTURE.txt) and [release notes](RELEASE_NOTES.txt) for full details.
