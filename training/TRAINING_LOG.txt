@@ -1,0 +1,74 @@
+RDLIT LOCAL MODEL TRAINING LOG
+Date: 2026-12-11
+
+BASE MODEL
+Qwen/Qwen3-4B-Instruct-2507
+Quantized 4-bit frozen base, RTX 5060 Ti 16 GB.
+
+DATASET
+1,500 synthetic examples; 1,350 train / 150 validation.
+No personal contact data used. Raw regression suite remains separate.
+
+RUN V1 — REJECTED, DO NOT DEPLOY
+Adapter: adapters/rdlit-qwen3-4b-qlora-v1
+Method: QLoRA, rank 8, alpha 16, 2 epochs, learning rate 1e-4.
+Training loss: 0.22684. Validation loss: 0.05628.
+Generation diagnostic: 24 held-out examples; 7 exact matches (29.2%), 17 malformed/unparseable outputs.
+A/B comparison confirmed that the base model with adapter disabled produced normal JSON while the v1 adapter frequently emitted malformed fragments such as </tool_call>ropsych.
+Conclusion: low loss did not translate into usable generation. V1 is preserved for diagnosis and is NOT accepted for RDLIT.
+
+RUN V2 — ACTIVE
+Script: train_qlora_v2.py
+Adapter target: adapters/rdlit-qwen3-4b-qlora-v2
+Method: QLoRA, rank 8, alpha 16, one epoch, learning rate 1e-5.
+Dataset format: explicit prompt/completion records with completion_only_loss=True; loss applies to assistant JSON completion rather than the whole prompt.
+System prompt additionally requests direct JSON without reasoning tags or tool calls.
+The base model, v1 adapter, and production RDLIT configuration are not overwritten.
+
+ACCEPTANCE GATE
+1. Training completes and saves v2 adapter + metrics.
+2. Evaluate held-out validation examples; inspect malformed JSON, false facts, attribution, evidence substring integrity, ambiguity, negation, contradictions, and injection.
+3. Run a separate hand-written regression set, not just synthetic validation.
+4. Compare base vs v2 on identical prompts.
+5. Do not integrate into Ollama/RDLIT until generation quality is measurably better and all critical safety checks pass.
+
+RUN V2 — COMPLETED, NOT ACCEPTED FOR DEPLOYMENT
+Adapter: adapters/rdlit-qwen3-4b-qlora-v2
+Training: 1,350 train / 150 validation; 169 optimizer steps; train loss 0.14468; eval loss 0.06426.
+A/B diagnostic on 30 held-out examples:
+- V2: 30/30 schema-valid JSON; 20/30 exact JSON matches; 19/19 expected facts recovered; 20 facts predicted, including one false positive; 0 evidence-substring errors in this sample.
+- Base: 29/30 schema-valid JSON; 16 correct facts from 22 predictions; 4 false facts.
+Separate semantic inspection identified a critical V2 false positive: "Celia nació en Chile" was converted into origin_country=Chile. V2 also failed to create a review item for one required review case. Do not deploy.
+
+RUN V3 — COMPLETED, GENERATION GATE PENDING
+Adapter: adapters/rdlit-qwen3-4b-qlora-v3
+Training: 1,438 train / 150 validation; 180 optimizer steps; train loss 0.27818; eval loss 0.1557; learning rate 5e-6.
+Training data: 1,323 unique original examples after removing 27 exact duplicates, plus 115 hard examples focused on birthplace/origin distinction, multi-person attribution, and third-party facts.
+V3 data checks: 1,438 rows, 0 duplicate inputs, 0 invalid person/fact/review evidence.
+A first V2/V3 challenge evaluation was found to use a prompt that did not match the training format and was invalidated. No V3 generation score is accepted yet. A corrected evaluator was prepared but stopped before using GPU so it would not contend with the active V4 run.
+
+RUN V4 — ACTIVE
+Script: train_qlora_v4.py
+Adapter target: adapters/rdlit-qwen3-4b-qlora-v4
+Training data: dataset/train-v4.jsonl (1,913 rows); validation: dataset/validation-v4.jsonl (150 rows).
+Method: QLoRA, rank 8, alpha 16, one epoch, learning rate 1e-5, completion_only_loss=True, sequence length 768; 240 optimizer steps.
+Dataset audit:
+- One uniform system prompt in train and validation.
+- No duplicate input records or conflicting duplicate labels.
+- 0 invalid person evidence, 0 invalid fact evidence, 0 invalid review evidence.
+- 244 training mentions of birth-place wording and 4 validation mentions.
+- 0 origin_country labels incorrectly supported only by "nació en"/birth-place evidence in both splits.
+Last observed progress: 141/240 (58.75%). Process is running on the RTX 5060 Ti. Current GPU telemetry during training: 98% utilization, 13.8 GB / 16.3 GB VRAM reported in use, 67 C, approximately 147 W. Other GPU applications were also open, so step duration increased substantially after the midpoint. Do not start a parallel GPU evaluation or training job.
+
+DEPLOYMENT STATUS
+No QLoRA adapter V1, V2, V3, or V4 has been integrated into the production RDLIT/Ollama configuration. The production extractor remains unchanged until the adapter passes generation-level A/B and adversarial acceptance tests.
+
+
+V4 RESOURCE NOTE — 2026-12-12
+At a later GPU process sample, NotForBroadcast.exe used approximately 83% of GPU SM utilization and Wallpaper Engine approximately 13%. These values are a point-in-time sample, not the training process's share over the entire run. The training process remains active; no user applications were terminated. Last observed V4 progress at this note: 150/240 (62.5%).
+
+
+V4 PROGRESS UPDATE — 2026-12-12
+Latest observed training progress: 154/240 optimizer steps (64.2%). The process remains active.
+Recent step duration has stabilized around 20.7 seconds/step while NotForBroadcast is consuming most sampled GPU SM utilization. No user applications were closed.
+The post-training evaluator is staged at evaluate_v4_v2_base_challenge.py and the semantic scorer at score_v4_v2_base_challenge.py. Neither has been run while V4 is training.
