@@ -1,0 +1,31 @@
+# RDLIT configuration
+# Runtime data processing uses a local model through loopback only.
+
+[application]
+name = "RDLIT"
+version = "0.6.1"
+language = "en"
+
+[storage]
+type = "filesystem"
+root = "../../data/Contactos"
+create_if_missing = true
+
+[ai]
+backend = "ollama"
+model = "rdlit-extractor:0.1.7"
+context_size = 4096
+gpu_layers = 0
+enabled = true
+remote_api = false
+
+[offline]
+network_access = false
+remote_model_api = false
+automatic_model_downloads = false
+
+[privacy]
+biometric_identity_matching = false
+sensitive_attribute_inference = false
+require_confirmation_for_file_attribution = true
+preserve_original_files = true
