@@ -1,0 +1,159 @@
+RDLIT — ARCHITECTURE
+====================
+
+RELEASE 0.6.1 — PROGRESSIVE PLAIN-TEXT DOSSIERS
+Target: Windows 10/11 x64, C++20, MSVC, CMake.
+Persistence: local filesystem. No SQLite.
+
+1. DATA FLOW
+   User text -> deterministic secret redaction -> Raw Data staging -> durable
+   commit -> SHA-256 verification -> local model proposal -> structural parse
+   -> exact-evidence checks -> deterministic semantic and attribution checks
+   -> fact records and history -> refresh flat dossier, or AI Review.
+   AI failure never invalidates a successful Raw Data commit.
+
+2. DOSSIER CONTRACT
+   A dossier is a normal UTF-8 text list with one `Field: Value` line per
+   currently known attribute. The initial dossier contains only `Full Name`.
+   Further lines appear only after RDLIT accepts evidence-backed observations.
+   There are no fixed sections, mandatory category lists, empty placeholders
+   or generated dossier templates. Unknown safe fields are rendered with a
+   readable label (for example `radio_license_class` becomes `Radio License
+   Class`).
+
+   `profile.txt` and `dossier.txt` contain the same rendered list. `:person
+   show` displays that dossier without mixing in internal IDs, timestamps,
+   source counts or evidence text. The model's JSON output is an internal
+   extraction transport, not the dossier storage/display format.
+
+3. APPLICATION SHELL
+   Native C++20 console application with an interactive keyboard-driven TUI
+   and a retained CLI path for redirected stdin/stdout. The command bar supports
+   UTF-8-aware cursor movement and in-place insertion/deletion. Long command
+   results have a scrollable viewport. Ordinary text is captured immediately.
+   :capture enters multiline mode; :end commits and :cancel aborts.
+   :input list/show/verify expose retrieval and integrity checks.
+   Application startup refreshes existing person dossiers. Generated legacy
+   V1/V2 `dossier.template.txt` files are removed during this refresh; other
+   user-created files are not treated as generated templates.
+
+4. CONFIGURATION
+   config/rdlit.toml stores application version, storage root and local model.
+   Relative storage paths resolve from the executable directory. Changing
+   the root does not migrate or delete previous data.
+   AI settings specify Ollama, model tag, context size and loopback-only mode.
+
+5. STORAGE LAYOUT
+   <storage root>/
+     Personas/<ID>/profile.meta.txt
+     Personas/<ID>/profile.txt             (flat Field: Value list)
+     Personas/<ID>/dossier.txt             (same flat list)
+     Personas/<ID>/sources/<INPUT-ID>.txt  (contact-introduction provenance)
+     Personas/<ID>/facts/<FIELD>.txt       (current fact + evidence metadata)
+     Personas/<ID>/facts/history/          (all accepted observations)
+     Raw Data/Inbox/<INPUT-ID>/original.txt
+     Raw Data/Inbox/<INPUT-ID>/manifest.txt
+     Raw Data/Inbox/<INPUT-ID>/context.txt (optional, separate)
+     Registro/AI Review/<INPUT-ID>.txt
+     Organizaciones/
+     Sin clasificar/
+
+6. RAW COMMIT PROTOCOL
+   The application applies deterministic secret redaction before writing the
+   durable payload. A unique staging directory is created under Raw Data.
+   The committed original payload, optional context and manifest are written
+   and flushed, then read back and checked against byte length and SHA-256.
+   Only then is the staging directory renamed to the final input ID. The
+   committed payload is immutable; its hash refers to the redacted bytes.
+
+7. PROCESSING STATE
+   pending -> processing -> completed | needs_review | failed.
+   State changes update only the manifest after the original payload hash is
+   verified. The allowed-state parser rejects unknown states. AI/service
+   failures leave original.txt intact.
+
+8. LOCAL MODEL ADAPTER
+   src/ai.cpp uses WinHTTP to connect to 127.0.0.1:11434. The session uses
+   WINHTTP_ACCESS_TYPE_NO_PROXY and a literal loopback host; no external host,
+   proxy or remote API is configured. The model name is read from TOML.
+   RDLIT does not auto-download a model or auto-start Ollama.
+   Ollama must already be running locally.
+
+9. MODEL CUSTOMIZATION AND OUTPUT
+   rdlit-extractor:0.1.7 is based on qwen3:4b-instruct-2507-q4_K_M.
+   models/RDLIT_SYSTEM_PROMPT.txt defines strict evidence, date, origin,
+   attribution, explicit-age, secret and open-vocabulary rules.
+   Ollama returns an internal JSON proposal containing persons, facts and
+   review items. JSON is not used as the persisted or displayed dossier.
+   models/Modelfile and build_rdlit_model.ps1 package prompt and decoding
+   parameters. This is prompt/Modelfile customization, not weight fine-tuning.
+
+10. DETERMINISTIC VALIDATION
+    Every evidence string must be an exact substring of the committed UTF-8
+    payload. Person evidence must identify the exact name. Fact subjects must
+    match evidenced people. Ambiguous multi-person attribution is rejected.
+    Birth dates are normalized only from valid ISO dates or Spanish written
+    month names. Numeric separator dates are rejected and independently
+    preflight-scanned into review. Calendar validity and selected negation/
+    question cues are checked.
+    Origin-country proposals require explicit positive origin wording;
+    birthplace and residence are not origin. Conflicting proposed values for
+    the same scalar field are dropped and reviewed.
+    An `age` fact is accepted only when the source explicitly states age and
+    the value is present in exact evidence. Age is never calculated from a
+    birth date. `age_years`, `current_age` and `years_old` are rejected.
+
+11. DYNAMIC FIELD SAFETY
+    A field identifier must be 1-63 ASCII characters, begin with a lowercase
+    letter, and contain only lowercase letters, digits and single underscores.
+    It cannot end in an underscore, contain repeated underscores, include
+    path separators or match a Windows reserved device name. The identifier
+    is checked at extraction and persistence boundaries. The field set is open;
+    new safe attributes do not require a source-code category or template edit.
+
+12. FACT PERSISTENCE AND PROVENANCE
+    Each current fact record stores its field, value, source Raw Data ID,
+    source SHA-256, exact evidence encoded as hex and evidence byte length.
+    Every accepted observation is retained in history. Scalar conflicts do
+    not overwrite the current value; the new observation is retained and sent
+    for review. Contact introductions remain in the dedicated `sources/`
+    directory even when they produce no facts. Dossier rendering reads the
+    current accepted fact records and does not flatten internal provenance
+    metadata into the user's attribute list.
+    :review list/show re-verifies original SHA-256 and exact evidence.
+
+13. PERSON MATCHING AND DUPLICATE CANDIDATES
+    Exact names are resolved to one unique profile; duplicate exact-name
+    records lead to review. A conservative Windows locale comparison also
+    detects names that differ only by case or diacritics. Such near matches
+    are never auto-merged or assigned: the new introduction is blocked and
+    routed to AI Review for a human decision. A new profile is created only
+    from a deterministic explicit first-person contact introduction. A name
+    match is not biometric or verified real-world identity.
+
+14. PRIVACY AND OFFLINE POLICY
+    The runtime model endpoint is loopback-only. No remote AI API, telemetry,
+    automatic model download or SQLite dependency is included. Recognized
+    secrets are redacted before durable Raw Data commit. Sensitive traits are
+    never inferred from names, pronouns, writing style or behavior.
+    Files are not encrypted; RDLIT is not a hardened security product.
+
+15. TEST STRATEGY
+    CTest covers filesystem/person records/raw capture, provenance, redaction,
+    dynamic-field persistence, traversal rejection, explicit-age grounding,
+    derived-age rejection, 100-profile scale and CLI integration.
+    tests/run_ai_regression.ps1 evaluates model behavior against explicit-age,
+    no-derived-age, date, origin, negation, injection and subject cases.
+    tests/ai_app_integration.ps1 exercises the compiled application using a
+    temporary storage root and verifies evidence/provenance across restart.
+    tests/openfields_dynamic_e2e.ps1 verifies known attributes, dynamic fields,
+    flat dossier rendering and secret redaction against the local model.
+    tests/entity_resolution_e2e.ps1 verifies that accent-only name variants
+    are blocked as duplicate candidates and routed to human review.
+
+16. KNOWN LIMITATIONS
+    Terminal text ingestion only. No file/URL/multimedia input, OCR,
+    transcription, semantic search, organization CRUD or relationship CRUD.
+    Local LLM output can be incorrect or overly conservative; code-level
+    checks reduce but do not eliminate semantic error. No multi-process
+    locking, transaction journal, encryption or schema migration framework.
