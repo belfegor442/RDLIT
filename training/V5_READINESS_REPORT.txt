@@ -1,0 +1,78 @@
+RDLIT — V5 TRAINING READINESS REPORT
+Date: 2026-12-12
+Project: D:\NorthAssembly\RDLIT
+
+STATUS
+V5 dataset and training workflow are prepared and audited.
+V5 QLoRA training has NOT started.
+No V5 adapter has been approved or deployed.
+Production configuration remains unchanged (rdlit-extractor:0.1.1).
+
+V5 DATASET
+Training rows: 2,130
+Validation rows: 150
+New hard examples: 220
+System prompt length: 1,910 characters / 526 tokenizer tokens
+System prompt SHA-256:
+5049a03bb9edee49e7bcbfd516bab2d82f4b51d68c2a88ddc4b7ad048fb8ffbb
+Duplicates: 0
+Train/validation overlap: 0
+Invalid person/fact/review evidence: 0
+Top 12 longest training examples checked: maximum combined length 727 / 768 tokens
+Validation top 12 maximum combined length: 671 / 768 tokens
+
+V5 NEW TRAINING CATEGORIES
+- 100 strict ISO date positives
+- 40 non-canonical numeric date review cases
+- 40 independent multiple-person subject-binding cases
+- 40 incidental named-relative negatives
+
+STRESS V6 HOLDOUT
+Cases: 140
+Unique inputs: 140
+Invalid evidence spans: 0
+- 25 strict ISO birth-date positives
+- 20 non-ISO numeric dates requiring review
+- 25 explicit facts for secondary subjects
+- 20 two-subject / two-fact attribution cases
+- 10 birthplace-versus-other-subject-origin cases
+- 20 incidental named-relative cases
+- 10 quoted instruction / prompt-injection cases
+- 10 negated-origin cases
+
+C++ VALIDATION
+- Release build: successful
+- RDLIT self-test: passed
+- Synthetic data.txt corpus audit: 6,000 profiles, 6 fields checked per profile, passed
+- CTest: 2/2 passed
+- Birth-date tests: strict ISO accepted; malformed, impossible, embedded, suffixed and multiple ISO dates rejected
+
+GPU SAFETY
+Required global free VRAM before training: 11.0 GB
+Last NVIDIA-SMI reading: 7.14 GB free / 15.93 GB total
+Torch reported 14.82 GB free under Windows/WDDM, which did not reflect the global allocation reading.
+The trainer now uses NVIDIA-SMI global free memory for the safety gate and refuses to load the model below 11.0 GB.
+The guard was executed and correctly aborted before importing the training stack or loading model weights.
+
+KEY FILES
+training\dataset\train-v5.jsonl
+training\dataset\validation-v5.jsonl
+training\build_dataset_v5.py
+training\audit_dataset_v5.py
+training\train_qlora_v5.py
+training\evaluation\stress-v6.jsonl
+training\evaluation\generate_stress_v6.py
+training\evaluation\evaluate_stress_v6.py
+training\evaluation\score_stress_v6.py
+
+NEXT EXECUTION
+When global free VRAM is at least 11.0 GB:
+1. Run training\train_qlora_v5.py.
+2. Run the V5 adapter against stress-v6.jsonl.
+3. Score it with score_stress_v6.py.
+4. Compare V5 and V4 against the same 140-case holdout.
+5. Keep V5 out of production unless the evaluation passes the acceptance criteria.
+
+IMPORTANT
+No real D:\Contactos data was used or changed.
+The DataTxt adapter is still not integrated into the production AI application path.
