@@ -1,0 +1,13 @@
+/build/
+/out/
+/.vs/
+*.user
+*.suo
+*.log
+
+# Local model weights
+/models/*.gguf
+/models/*.bin
+
+# Contact data is private runtime content, not source code.
+/data/Contactos/
