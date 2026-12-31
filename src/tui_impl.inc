@@ -667,6 +667,28 @@ void tuiActivateSection(TuiState& state, RuntimePaths& paths) {
     }
 }
 
+struct TuiInputMode {
+#ifdef _WIN32
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD previousMode = 0;
+    bool configured = false;
+
+    TuiInputMode() {
+        if (input == INVALID_HANDLE_VALUE || input == nullptr) return;
+        if (!GetConsoleMode(input, &previousMode)) return;
+        DWORD mode = previousMode;
+        mode &= ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE |
+                  ENABLE_PROCESSED_INPUT);
+        mode |= ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT;
+        configured = SetConsoleMode(input, mode) != 0;
+    }
+
+    ~TuiInputMode() {
+        if (configured) SetConsoleMode(input, previousMode);
+    }
+#endif
+};
+
 int tuiReadKey() {
 #ifdef _WIN32
     static int pendingExtended = -1;
@@ -679,25 +701,13 @@ int tuiReadKey() {
     const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     if (input == INVALID_HANDLE_VALUE || input == nullptr) return 27;
 
-    DWORD previousMode = 0;
-    const bool haveMode = GetConsoleMode(input, &previousMode) != 0;
-    if (haveMode) {
-        DWORD mode = previousMode;
-        mode &= ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE |
-                  ENABLE_PROCESSED_INPUT);
-        mode |= ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT;
-        SetConsoleMode(input, mode);
-    }
-
     INPUT_RECORD event{};
     DWORD eventsRead = 0;
-    int result = -1;
-    while (result < 0) {
-        if (!ReadConsoleInputW(input, &event, 1, &eventsRead) || eventsRead == 0) {
-            result = 27;
-            break;
-        }
-        if (event.EventType != KEY_EVENT || !event.Event.KeyEvent.bKeyDown) continue;
+    for (;;) {
+        if (!ReadConsoleInputW(input, &event, 1, &eventsRead) || eventsRead == 0)
+            return 27;
+        if (event.EventType != KEY_EVENT || !event.Event.KeyEvent.bKeyDown)
+            continue;
 
         const KEY_EVENT_RECORD& key = event.Event.KeyEvent;
         const WORD vk = key.wVirtualKeyCode;
@@ -721,16 +731,16 @@ int tuiReadKey() {
         }
         if (scan != 0) {
             pendingExtended = scan;
-            result = 0;
-        } else if (vk == VK_RETURN) result = 13;
-        else if (vk == VK_BACK) result = 8;
-        else if (vk == VK_TAB) result = 9;
-        else if (vk == VK_ESCAPE) result = 27;
-        else if (ch != 0) result = static_cast<int>(ch);
+            return 0;
+        }
+        if (vk == VK_RETURN) return 13;
+        if (vk == VK_BACK) return 8;
+        if (vk == VK_TAB) return 9;
+        if (vk == VK_ESCAPE) return 27;
+        if (vk == 'C' && (key.dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)))
+            return 3;
+        if (ch != 0) return static_cast<int>(ch);
     }
-
-    if (haveMode) SetConsoleMode(input, previousMode);
-    return result;
 #else
     return -1;
 #endif
@@ -738,6 +748,7 @@ int tuiReadKey() {
 
 void runTerminalUi(RuntimePaths& paths) {
 #ifdef _WIN32
+    TuiInputMode inputMode;
     TuiState state;
     wchar_t pendingHighSurrogate = 0;
     tuiRefresh(state, paths);
