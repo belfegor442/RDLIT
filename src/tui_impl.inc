@@ -280,25 +280,75 @@ std::vector<std::string> tuiLines(std::string_view input, int width) {
     return lines;
 }
 
+struct TuiRgb {
+    int r;
+    int g;
+    int b;
+};
+
+constexpr TuiRgb kTuiBackground{10, 16, 11};
+constexpr TuiRgb kTuiSurface{18, 27, 19};
+constexpr TuiRgb kTuiRaised{25, 37, 26};
+constexpr TuiRgb kTuiBorder{52, 72, 53};
+constexpr TuiRgb kTuiGreen{181, 213, 150};
+constexpr TuiRgb kTuiIvory{224, 229, 207};
+constexpr TuiRgb kTuiMuted{126, 145, 123};
+constexpr TuiRgb kTuiSuccess{143, 196, 137};
+constexpr TuiRgb kTuiAmber{225, 181, 111};
+constexpr TuiRgb kTuiRed{205, 123, 108};
+constexpr TuiRgb kTuiBlue{139, 173, 180};
+
+TuiRgb tuiToneColor(Tone tone) {
+    switch (tone) {
+    case Tone::primary: return kTuiGreen;
+    case Tone::accent: return kTuiIvory;
+    case Tone::success: return kTuiSuccess;
+    case Tone::warning: return kTuiAmber;
+    case Tone::error: return kTuiRed;
+    case Tone::muted: return kTuiMuted;
+    case Tone::info: return kTuiBlue;
+    }
+    return kTuiGreen;
+}
+
+void tuiColorPut(int row, int column, std::string_view value, int width,
+    TuiRgb foreground, TuiRgb background, bool bold = false) {
+    if (width <= 0) return;
+    std::cout << "\x1b[" << row << ';' << column << 'H'
+        << (bold ? "\x1b[1m" : "")
+        << "\x1b[38;2;" << foreground.r << ';' << foreground.g << ';' << foreground.b
+        << ";48;2;" << background.r << ';' << background.g << ';' << background.b << 'm'
+        << tuiFit(value, width) << "\x1b[0m";
+}
+
+void tuiSurfaceFill(int x, int y, int width, int height, TuiRgb background) {
+    if (width <= 0 || height <= 0) return;
+    for (int row = 0; row < height; ++row)
+        tuiColorPut(y + row, x, {}, width, kTuiMuted, background);
+}
+
 void tuiPut(int row, int column, std::string_view value, int width, Tone tone = Tone::primary, bool selected = false) {
-    std::cout << "\x1b[" << row << ';' << column << 'H';
-    const std::string fitted = tuiFit(value, width);
-    if (selected) std::cout << "\x1b[30;102m" << fitted << "\x1b[0m";
-    else std::cout << g_terminal.paint(tone, fitted);
+    if (selected) {
+        tuiColorPut(row, column, value, width, kTuiBackground, kTuiGreen, true);
+        return;
+    }
+    tuiColorPut(row, column, value, width, tuiToneColor(tone), kTuiSurface);
 }
 
 void tuiBox(int x, int y, int width, int height, std::string_view title = {}) {
     if (width < 3 || height < 2) return;
-    const std::string horizontal(static_cast<std::size_t>(width - 2), '-');
-    tuiPut(y, x, "+" + horizontal + "+", width, Tone::muted);
+    std::string horizontal;
+    horizontal.reserve(static_cast<std::size_t>(width - 2) * 3);
+    for (int i = 0; i < width - 2; ++i) horizontal += "─";
+    tuiColorPut(y, x, "┌" + horizontal + "┐", width, kTuiBorder, kTuiBackground);
     for (int row = 1; row < height - 1; ++row) {
-        tuiPut(y + row, x, "|", 1, Tone::muted);
-        tuiPut(y + row, x + width - 1, "|", 1, Tone::muted);
+        tuiColorPut(y + row, x, "│", 1, kTuiBorder, kTuiBackground);
+        tuiColorPut(y + row, x + width - 1, "│", 1, kTuiBorder, kTuiBackground);
     }
-    tuiPut(y + height - 1, x, "+" + horizontal + "+", width, Tone::muted);
+    tuiColorPut(y + height - 1, x, "└" + horizontal + "┘", width, kTuiBorder, kTuiBackground);
     if (!title.empty() && width > 8) {
-        const std::string caption = " " + std::string(title) + " ";
-        tuiPut(y, x + 2, caption, std::min(static_cast<int>(caption.size()), width - 4), Tone::primary);
+        const std::string caption = "  " + std::string(title) + "  ";
+        tuiPut(y, x + 2, caption, std::min(tuiColumns(caption), width - 4), Tone::primary);
     }
 }
 
@@ -365,6 +415,111 @@ bool tuiRunCommand(TuiState& state, RuntimePaths& paths, const std::string& comm
     return keepRunning;
 }
 
+void tuiDrawMetricCard(int x, int y, int width, int height,
+    std::string_view title, const std::string& value, std::string_view detail) {
+    if (width < 12 || height < 5) return;
+    tuiSurfaceFill(x + 1, y + 1, width - 2, height - 2, kTuiRaised);
+    tuiBox(x, y, width, height, title);
+    tuiColorPut(y + 2, x + 2, value, width - 4, kTuiGreen, kTuiRaised, true);
+    tuiColorPut(y + height - 2, x + 2, detail, width - 4, kTuiMuted, kTuiRaised);
+}
+
+void tuiDrawOverview(const TuiState& state, const RuntimePaths& paths,
+    int x, int y, int width, int height) {
+    if (width < 30 || height < 7) {
+        tuiPut(y, x, "WORKSPACE OVERVIEW", width, Tone::accent);
+        tuiPut(y + 1, x, "Contacts: " + std::to_string(state.people.size()), width, Tone::primary);
+        tuiPut(y + 2, x, "Raw inputs: " + std::to_string(state.inputs.size()), width, Tone::primary);
+        tuiPut(y + 3, x, "Raw data files: " + std::to_string(state.rawFiles), width, Tone::primary);
+        return;
+    }
+
+    tuiPut(y, x, "WORKSPACE  /  OPERATIONS", width, Tone::muted);
+    tuiPut(y + 1, x, "A clear view of records and source material", width, Tone::accent);
+    tuiPut(y + 2, x, "LOCAL-FIRST  /  PRIVATE STORAGE  /  CONTROLLED REVIEW", width, Tone::muted);
+
+    const int cardY = y + 4;
+    const int cardHeight = 5;
+    const int gap = 1;
+    const int cardWidth = (width - gap * 2) / 3;
+    if (cardWidth >= 12 && cardY + cardHeight <= y + height) {
+        const int thirdWidth = width - (cardWidth * 2) - gap * 2;
+        tuiDrawMetricCard(x, cardY, cardWidth, cardHeight,
+            "CONTACTS", std::to_string(state.people.size()), "PROFILE RECORDS");
+        tuiDrawMetricCard(x + cardWidth + gap, cardY, cardWidth, cardHeight,
+            "RAW INPUTS", std::to_string(state.inputs.size()), "CAPTURED SOURCES");
+        tuiDrawMetricCard(x + (cardWidth + gap) * 2, cardY, thirdWidth, cardHeight,
+            "RAW DATA", std::to_string(state.rawFiles), "RAW DATA FILES");
+    } else {
+        tuiPut(cardY, x, "CONTACTS  " + std::to_string(state.people.size()), width, Tone::primary);
+        tuiPut(cardY + 1, x, "RAW INPUTS  " + std::to_string(state.inputs.size()), width, Tone::primary);
+        tuiPut(cardY + 2, x, "RAW DATA FILES  " + std::to_string(state.rawFiles), width, Tone::primary);
+    }
+
+    const int lowerY = cardY + cardHeight + 1;
+    const int lowerHeight = y + height - lowerY - 1;
+    if (lowerHeight >= 5 && width >= 46) {
+        const int leftWidth = (width - 1) / 2;
+        const int rightWidth = width - leftWidth - 1;
+        const int rightX = x + leftWidth + 1;
+        tuiSurfaceFill(x + 1, lowerY + 1, leftWidth - 2, lowerHeight - 2, kTuiRaised);
+        tuiSurfaceFill(rightX + 1, lowerY + 1, rightWidth - 2, lowerHeight - 2, kTuiRaised);
+        tuiBox(x, lowerY, leftWidth, lowerHeight, "RECORD VOLUME");
+        tuiBox(rightX, lowerY, rightWidth, lowerHeight, "SESSION ACTIVITY");
+
+        const std::size_t maxRecords = std::max({
+            state.people.size(), state.inputs.size(), state.rawFiles, std::size_t{1}});
+        const int labelWidth = std::min(12, std::max(8, leftWidth / 3));
+        const int barWidth = std::max(2, leftWidth - labelWidth - 10);
+        const std::vector<std::pair<std::string, std::size_t>> metrics = {
+            {"Contacts", state.people.size()},
+            {"Raw inputs", state.inputs.size()},
+            {"Raw files", state.rawFiles}
+        };
+        int chartRow = lowerY + 2;
+        for (std::size_t i = 0; i < metrics.size() && chartRow < lowerY + lowerHeight - 1; ++i) {
+            const auto& metric = metrics[i];
+            const std::size_t cells = metric.second == 0 ? 0 :
+                std::max<std::size_t>(1, (metric.second * static_cast<std::size_t>(barWidth)) / maxRecords);
+            std::string bar;
+            for (std::size_t j = 0; j < std::min<std::size_t>(static_cast<std::size_t>(barWidth), cells); ++j)
+                bar += "█";
+            tuiColorPut(chartRow, x + 2, metric.first, labelWidth, kTuiMuted, kTuiRaised);
+            tuiColorPut(chartRow, x + 2 + labelWidth, bar, barWidth,
+                i == 1 ? kTuiBlue : kTuiGreen, kTuiRaised);
+            tuiColorPut(chartRow, x + leftWidth - 7, std::to_string(metric.second), 5,
+                kTuiIvory, kTuiRaised, true);
+            ++chartRow;
+        }
+
+        int activityRow = lowerY + 2;
+        const int activityLimit = lowerY + lowerHeight - 1;
+        if (state.recentActivity.empty()) {
+            tuiColorPut(activityRow, rightX + 2, "No commands in this session.", rightWidth - 4,
+                kTuiMuted, kTuiRaised);
+        } else {
+            for (const auto& activity : state.recentActivity) {
+                if (activityRow >= activityLimit) break;
+                tuiColorPut(activityRow++, rightX + 2, "> " + activity, rightWidth - 4,
+                    kTuiIvory, kTuiRaised);
+            }
+        }
+    } else {
+        const int statusY = std::min(y + height - 1, lowerY);
+        if (statusY > cardY + cardHeight - 1) {
+            tuiPut(statusY, x, std::string("STORAGE  ") +
+                (paths.storageState.ok ? "READY" : "UNAVAILABLE"), width,
+                paths.storageState.ok ? Tone::success : Tone::warning);
+        }
+    }
+
+    if (!state.metricsError.empty()) {
+        const int warningY = y + height - 1;
+        if (warningY >= lowerY)
+            tuiPut(warningY, x, "DATA WARNING  /  " + state.metricsError, width, Tone::warning);
+    }
+}
+
 void tuiDraw(TuiState& state, const RuntimePaths& paths) {
 #ifdef _WIN32
     static bool hasFrame = false;
@@ -377,125 +532,110 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         width = info.srWindow.Right - info.srWindow.Left + 1;
         height = info.srWindow.Bottom - info.srWindow.Top + 1;
     }
-    // The layout is designed for an 80x24 minimum. Do not fake a larger
-    // viewport when the user resizes the console: that writes outside the
-    // visible window and can scroll or corrupt the alternate-screen layout.
+
     if (width < 80 || height < 24) {
-        std::cout << "\x1b[?25h\x1b[2J\x1b[H";
-        tuiPut(1, 1, "RDLIT TUI requires at least 80 columns x 24 rows.", std::max(1, width), Tone::warning);
+        std::cout << "\x1b[?25h";
+        tuiSurfaceFill(1, 1, std::max(1, width), std::max(1, height), kTuiBackground);
+        tuiPut(1, 1, "RDLIT requires a terminal of at least 80 columns x 24 rows.",
+            std::max(1, width), Tone::warning);
         if (height > 1)
-            tuiPut(2, 1, "Resize the console to continue.", std::max(1, width), Tone::muted);
+            tuiPut(2, 1, "Resize the terminal to continue.", std::max(1, width), Tone::muted);
         std::cout.flush();
         return;
     }
 
     const bool screenChanged = !hasFrame || width != previousWidth || height != previousHeight;
     if (screenChanged) {
-        std::cout << "\x1b[2J\x1b[H";
+        tuiSurfaceFill(1, 1, width, height, kTuiBackground);
         previousWidth = width;
         previousHeight = height;
         hasFrame = true;
     }
+
     std::cout << "\x1b[?25l";
+    tuiSurfaceFill(1, 1, width, 4, kTuiSurface);
     tuiBox(1, 1, width, 4);
-    tuiPut(2, 3, "RDLIT 0.6.1  |  RAW DATA LOCAL INTELLIGENCE TERMINAL", width - 6, Tone::primary);
+    tuiColorPut(2, 3, "RDLIT", 7, kTuiBackground, kTuiGreen, true);
+    tuiPut(2, 12, "RAW DATA  /  LOCAL INTELLIGENCE TERMINAL",
+        std::max(12, width - 48), Tone::accent);
+    const int badgeWidth = std::min(34, std::max(22, width / 4));
+    const int badgeX = width - badgeWidth - 2;
+    tuiColorPut(2, badgeX, "VERSION  0.6.1", badgeWidth, kTuiMuted, kTuiRaised);
     const std::string headerStatus = state.notification.empty()
-        ? "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE"
+        ? "LOCAL-FIRST WORKSPACE  /  PRIVATE BY DESIGN"
         : "NOTICE  /  " + state.notification;
-    tuiPut(3, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
+    tuiColorPut(3, 3, "RECORDS   /   SOURCE MATERIAL   /   REVIEW",
+        std::max(12, badgeX - 5), kTuiMuted, kTuiSurface);
+    tuiColorPut(3, badgeX, headerStatus, badgeWidth,
+        state.notification.empty() ? kTuiSuccess : kTuiAmber, kTuiRaised);
 
     const int contentY = 5;
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
-    const int leftWidth = std::max(20, std::min(24, width / 6));
-    const bool showRightPanel = width >= 112;
-    const int rightWidth = showRightPanel ? std::max(26, std::min(32, width / 4)) : 0;
+    const int leftWidth = std::max(20, std::min(25, width / 7));
+    const bool showRightPanel = width >= 116;
+    const int rightWidth = showRightPanel ? std::max(27, std::min(34, width / 5)) : 0;
     const int centerWidth = width - leftWidth - (showRightPanel ? rightWidth + 2 : 2);
     const int centerX = leftWidth + 2;
     const int rightX = centerX + centerWidth + 1;
 
-    tuiBox(1, contentY, leftWidth, contentHeight, state.workspaceFocus ? "NAVIGATION" : "NAVIGATION *");
+    tuiSurfaceFill(1, contentY, leftWidth, contentHeight, kTuiSurface);
+    tuiSurfaceFill(centerX, contentY, centerWidth, contentHeight, kTuiSurface);
+    tuiBox(1, contentY, leftWidth, contentHeight, "WORKSPACE");
     tuiBox(centerX, contentY, centerWidth, contentHeight,
-        state.workspaceFocus ? kTuiSections[state.section] : (std::string(kTuiSections[state.section]) + " *"));
-    const int statusHeight = std::max(7, contentHeight / 2);
+        state.result.empty() ? kTuiSections[state.section] : "COMMAND RESULT");
+
+    const int statusHeight = std::max(8, contentHeight / 2);
     if (showRightPanel) {
-        tuiBox(rightX, contentY, rightWidth, statusHeight, "SYSTEM STATUS");
-        tuiBox(rightX, contentY + statusHeight, rightWidth, contentHeight - statusHeight, "QUICK ACTIONS");
+        tuiSurfaceFill(rightX, contentY, rightWidth, statusHeight, kTuiSurface);
+        tuiSurfaceFill(rightX, contentY + statusHeight, rightWidth,
+            contentHeight - statusHeight, kTuiSurface);
+        tuiBox(rightX, contentY, rightWidth, statusHeight, "SYSTEM HEALTH");
+        tuiBox(rightX, contentY + statusHeight, rightWidth,
+            contentHeight - statusHeight, "SHORTCUTS");
     }
 
-    // Repaint panel interiors without clearing the whole terminal. This removes
-    // stale text from longer previous frames while keeping updates flicker-free.
-    for (int panelRow = contentY + 1; panelRow < contentY + contentHeight - 1; ++panelRow) {
-        tuiPut(panelRow, 2, "", leftWidth - 2, Tone::primary);
-        tuiPut(panelRow, centerX + 1, "", centerWidth - 2, Tone::primary);
-        if (showRightPanel) {
-            if (panelRow < contentY + statusHeight - 1)
-                tuiPut(panelRow, rightX + 1, "", rightWidth - 2, Tone::primary);
-            else if (panelRow > contentY + statusHeight)
-                tuiPut(panelRow, rightX + 1, "", rightWidth - 2, Tone::primary);
-        }
-    }
-
+    const int navWidth = leftWidth - 2;
+    const std::vector<std::string> navHints = {
+        "01  Overview", "02  Contacts", "03  Raw Inputs", "04  Review Queue",
+        "05  Raw Data", "06  Local Model", "07  Storage", "08  Help", "09  Exit"
+    };
     for (int i = 0; i < kTuiSectionCount; ++i) {
         const int row = contentY + 2 + i;
         if (row >= contentY + contentHeight - 2) break;
-        std::string label = (i == state.section ? "> " : "  ") + std::string(kTuiSections[i]);
-        tuiPut(row, 2, label, leftWidth - 2, i == state.section ? Tone::primary : Tone::muted,
-            i == state.section && !state.workspaceFocus);
+        const bool selected = i == state.section && !state.workspaceFocus;
+        tuiPut(row, 2, navHints[static_cast<std::size_t>(i)], navWidth,
+            selected ? Tone::accent : Tone::muted, selected);
     }
-    tuiPut(contentY + contentHeight - 2, 2, "TAB: switch focus", leftWidth - 2, Tone::muted);
+    tuiPut(contentY + contentHeight - 2, 2, "TAB  /  SWITCH FOCUS",
+        navWidth, Tone::muted);
 
     std::vector<std::string> lines;
-    std::string title = kTuiSections[state.section];
     if (!state.result.empty()) {
-        title = "COMMAND RESULT";
         lines.push_back("> " + state.resultTitle);
         lines.emplace_back();
         auto resultLines = tuiLines(state.result, std::max(12, centerWidth - 5));
         lines.insert(lines.end(), resultLines.begin(), resultLines.end());
     } else {
         switch (state.section) {
-        case 0: {
-            const std::size_t maxRecords = std::max({state.people.size(), state.inputs.size(), state.rawFiles, std::size_t{1}});
-            const auto volumeBar = [maxRecords](std::size_t count) {
-                const std::size_t cells = count == 0 ? 0 : std::max<std::size_t>(1, (count * 20) / maxRecords);
-                return std::string(std::min<std::size_t>(20, cells), '#');
-            };
-            lines = {
-                "RDLIT WORKSPACE  /  OPERATIONAL OVERVIEW",
-                "Local-first records, source material and review workspace.",
-                "",
-                "+---------------- WORKSPACE INVENTORY ----------------+",
-                "  CONTACTS       " + std::to_string(state.people.size()),
-                "  RAW INPUTS     " + std::to_string(state.inputs.size()),
-                "  RAW DATA FILES " + std::to_string(state.rawFiles),
-                "  STORAGE        " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"),
-                "  LOCAL MODEL    " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"),
-                "+-----------------------------------------------------+",
-                "",
-                "RECORD VOLUME  [relative counts]",
-                "Contacts   " + volumeBar(state.people.size()),
-                "Raw inputs " + volumeBar(state.inputs.size()),
-                "Raw files  " + volumeBar(state.rawFiles),
-                "",
-                "RECENT ACTIVITY"
-            };
-            if (state.recentActivity.empty()) lines.push_back("  No commands executed in this session.");
-            else for (const auto& activity : state.recentActivity) lines.push_back("  " + activity);
-            lines.push_back("");
-            lines.push_back("EXPLORER  |  Contacts and Raw Inputs are available as tables.");
+        case 0:
             break;
-        }
         case 1: {
-            lines = {"CONTACT EXPLORER  /  RECORD TABLE", "Select a row and press Enter to inspect the dossier.", "", "#   NAME                                      RECORD ID", "--- ----------------------------------------- ----------------"};
+            lines = {"CONTACT EXPLORER  /  RECORD TABLE",
+                "Select a record and press Enter to inspect its dossier.", "",
+                "#   NAME                                      RECORD ID",
+                "--- ----------------------------------------- ----------------"};
             if (state.people.empty()) lines.push_back("No contacts stored.");
             const std::size_t visiblePeople = static_cast<std::size_t>(std::max(4, contentHeight - 7));
-            const std::size_t firstPerson = state.selectedPerson >= visiblePeople ? state.selectedPerson - visiblePeople + 1 : 0;
-            for (std::size_t i = firstPerson; i < state.people.size() && i < firstPerson + visiblePeople; ++i) {
+            const std::size_t firstPerson = state.selectedPerson >= visiblePeople
+                ? state.selectedPerson - visiblePeople + 1 : 0;
+            for (std::size_t i = firstPerson; i < state.people.size() &&
+                 i < firstPerson + visiblePeople; ++i) {
                 std::ostringstream tableRow;
-                tableRow << (i == state.selectedPerson ? "> " : "  ") << std::setw(2) << (i + 1)
-                         << "  " << std::left << std::setw(41) << state.people[i].name
-                         << " " << state.people[i].id;
+                tableRow << (i == state.selectedPerson ? "> " : "  ")
+                    << std::setw(2) << (i + 1) << "  "
+                    << std::left << std::setw(41) << state.people[i].name
+                    << " " << state.people[i].id;
                 lines.push_back(tableRow.str());
             }
             if (state.people.size() > visiblePeople)
@@ -505,17 +645,23 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             break;
         }
         case 2: {
-            lines = {"RAW INPUT EXPLORER  /  RECORD TABLE", "Committed source text and integrity metadata.", "", "#   INPUT ID                 STATE                 ORIGINAL SIZE", "--- ----------------------- --------------------- -------------"};
+            lines = {"RAW INPUT EXPLORER  /  RECORD TABLE",
+                "Committed source text and integrity metadata.", "",
+                "#   INPUT ID                 STATE                 ORIGINAL SIZE",
+                "--- ----------------------- --------------------- -------------"};
             if (state.inputs.empty()) lines.push_back("No raw inputs stored.");
             const std::size_t visibleInputs = static_cast<std::size_t>(std::max(4, contentHeight - 7));
-            const std::size_t firstInput = state.selectedInput >= visibleInputs ? state.selectedInput - visibleInputs + 1 : 0;
-            for (std::size_t i = firstInput; i < state.inputs.size() && i < firstInput + visibleInputs; ++i) {
+            const std::size_t firstInput = state.selectedInput >= visibleInputs
+                ? state.selectedInput - visibleInputs + 1 : 0;
+            for (std::size_t i = firstInput; i < state.inputs.size() &&
+                 i < firstInput + visibleInputs; ++i) {
                 const auto& item = state.inputs[i];
                 std::ostringstream tableRow;
-                tableRow << (i == state.selectedInput ? "> " : "  ") << std::setw(2) << (i + 1)
-                         << "  " << std::left << std::setw(23) << item.id
-                         << " " << std::setw(21) << item.processingState
-                         << " " << item.originalBytes << " B";
+                tableRow << (i == state.selectedInput ? "> " : "  ")
+                    << std::setw(2) << (i + 1) << "  "
+                    << std::left << std::setw(23) << item.id << " "
+                    << std::setw(21) << item.processingState << " "
+                    << item.originalBytes << " B";
                 lines.push_back(tableRow.str());
             }
             if (state.inputs.size() > visibleInputs)
@@ -525,16 +671,19 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             break;
         }
         case 3:
-            lines = {"HUMAN REVIEW QUEUE", "Review items are read-only until explicitly handled.", "",
+            lines = {"HUMAN REVIEW QUEUE",
+                "Review items remain under explicit human control.", "",
                 "Press Enter to load the current queue (:review list)."};
             break;
         case 4:
-            lines = {"RAW DATA INVENTORY", "Files: " + std::to_string(state.rawFiles), "",
+            lines = {"RAW DATA INVENTORY",
+                "Files: " + std::to_string(state.rawFiles), "",
                 "Root: " + pathToUtf8(paths.storage.rawData), "",
                 "Press Enter to scan the inventory. File contents are not opened."};
             break;
         case 5:
-            lines = {"LOCAL AI CONFIGURATION", "Backend : " + paths.aiBackend,
+            lines = {"LOCAL AI CONFIGURATION",
+                "Backend : " + paths.aiBackend,
                 "Model   : " + paths.aiModel,
                 "Enabled : " + std::string(paths.aiEnabled ? "yes" : "no"),
                 "Status  : " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"), "",
@@ -542,7 +691,8 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                 "Press Enter to inspect full model configuration."};
             break;
         case 6:
-            lines = {"FILESYSTEM STORAGE", "State : " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"),
+            lines = {"FILESYSTEM STORAGE",
+                "State : " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"),
                 "Root  : " + pathToUtf8(paths.storage.root), "",
                 "Personas       : " + pathToUtf8(paths.storage.persons),
                 "Raw Data       : " + pathToUtf8(paths.storage.rawData),
@@ -555,68 +705,82 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             lines = {"KEYBOARD", "Up / Down  : move through the active panel",
                 "Tab        : switch between navigation and workspace",
                 "Enter      : open section or selected record",
-                "F1         : help",
-                "F2         : search contacts",
-                "F3         : multiline raw capture",
-                "F5         : refresh system and storage metrics",
+                "F1         : help", "F2         : search contacts",
+                "F3         : multiline raw capture", "F5         : refresh system and storage metrics",
                 "PgUp/PgDn  : page through command results",
                 "Left/Right : move command cursor; Home/End: start/end",
                 "Delete     : remove character after command cursor",
-                "Home/End   : first/last result page when not editing",
                 "Type       : command or raw text in the RDLIT> bar",
                 "Esc        : clear the command line", "",
                 "Existing commands remain available. Use :help for the full reference."};
             break;
         case 8:
-            lines = {"EXIT RDLIT", "Press Enter to close the terminal session.", "", "No data is deleted when the application exits."};
+            lines = {"EXIT RDLIT", "Press Enter to close the terminal session.", "",
+                "No data is deleted when the application exits."};
             break;
-        default: break;
+        default:
+            break;
         }
     }
-    if (!state.metricsError.empty()) {
+
+    if (!state.metricsError.empty() && state.section != 0) {
         lines.emplace_back();
         lines.push_back("DATA WARNING: " + state.metricsError);
     }
 
-    const int textWidth = std::max(10, centerWidth - 4);
-    std::vector<std::string> displayLines;
-    for (const auto& sourceLine : lines) {
-        const auto wrapped = tuiLines(sourceLine, textWidth);
-        if (wrapped.empty()) displayLines.emplace_back();
-        else displayLines.insert(displayLines.end(), wrapped.begin(), wrapped.end());
-    }
-    int row = contentY + 2;
+    const int bodyX = centerX + 2;
+    const int bodyY = contentY + 2;
+    const int bodyWidth = std::max(10, centerWidth - 4);
     const int lastRow = contentY + contentHeight - 2;
-    const std::size_t availableRows = static_cast<std::size_t>(std::max(0, lastRow - row));
-    if (!state.result.empty()) {
-        const std::size_t viewportRows = displayLines.size() > availableRows && availableRows > 1
-            ? availableRows - 1 : availableRows;
-        const std::size_t maxScroll = displayLines.size() > viewportRows
-            ? displayLines.size() - viewportRows : 0;
-        state.resultScroll = std::min(state.resultScroll, maxScroll);
-        const std::size_t end = std::min(displayLines.size(), state.resultScroll + viewportRows);
-        for (std::size_t i = state.resultScroll; i < end; ++i) {
-            const auto& line = displayLines[i];
-            Tone tone = Tone::primary;
-            if (line.find("READY") != std::string::npos) tone = Tone::success;
-            else if (line.find("NOT CONNECTED") != std::string::npos || line.find("UNAVAILABLE") != std::string::npos) tone = Tone::warning;
-            else if (line.rfind("> ", 0) == 0) tone = Tone::accent;
-            tuiPut(row++, centerX + 2, line, textWidth, tone);
-        }
-        if (displayLines.size() > availableRows && availableRows > 0) {
-            const std::string hint = "Lines " + std::to_string(state.resultScroll + 1) + "-" +
-                std::to_string(end) + " of " + std::to_string(displayLines.size()) +
-                "  |  PgUp/PgDn scroll";
-            tuiPut(lastRow - 1, centerX + 2, hint, textWidth, Tone::muted);
-        }
+    if (state.result.empty() && state.section == 0) {
+        tuiDrawOverview(state, paths, bodyX, bodyY, bodyWidth, lastRow - bodyY);
     } else {
-        for (const auto& line : displayLines) {
-            if (row >= lastRow) break;
-            Tone tone = Tone::primary;
-            if (line.find("READY") != std::string::npos) tone = Tone::success;
-            else if (line.find("NOT CONNECTED") != std::string::npos || line.find("UNAVAILABLE") != std::string::npos) tone = Tone::warning;
-            else if (line.rfind("> ", 0) == 0) tone = Tone::accent;
-            tuiPut(row++, centerX + 2, line, textWidth, tone);
+        std::vector<std::string> displayLines;
+        for (const auto& sourceLine : lines) {
+            const auto wrapped = tuiLines(sourceLine, bodyWidth);
+            if (wrapped.empty()) displayLines.emplace_back();
+            else displayLines.insert(displayLines.end(), wrapped.begin(), wrapped.end());
+        }
+
+        int row = bodyY;
+        const std::size_t availableRows = static_cast<std::size_t>(std::max(0, lastRow - row));
+        if (!state.result.empty()) {
+            const std::size_t viewportRows = displayLines.size() > availableRows && availableRows > 1
+                ? availableRows - 1 : availableRows;
+            const std::size_t maxScroll = displayLines.size() > viewportRows
+                ? displayLines.size() - viewportRows : 0;
+            state.resultScroll = std::min(state.resultScroll, maxScroll);
+            const std::size_t end = std::min(displayLines.size(), state.resultScroll + viewportRows);
+            for (std::size_t i = state.resultScroll; i < end; ++i) {
+                const auto& line = displayLines[i];
+                Tone tone = Tone::primary;
+                if (line.find("READY") != std::string::npos) tone = Tone::success;
+                else if (line.find("NOT CONNECTED") != std::string::npos ||
+                         line.find("UNAVAILABLE") != std::string::npos) tone = Tone::warning;
+                else if (line.rfind("> ", 0) == 0) tone = Tone::accent;
+                tuiPut(row++, bodyX, line, bodyWidth, tone);
+            }
+            if (displayLines.size() > availableRows && availableRows > 0) {
+                const std::string hint = "LINES " + std::to_string(state.resultScroll + 1) + "-" +
+                    std::to_string(end) + " OF " + std::to_string(displayLines.size()) +
+                    "  /  PGUP PGDN";
+                tuiPut(lastRow - 1, bodyX, hint, bodyWidth, Tone::muted);
+            }
+        } else {
+            for (const auto& line : displayLines) {
+                if (row >= lastRow) break;
+                Tone tone = Tone::primary;
+                if (line.find("READY") != std::string::npos) tone = Tone::success;
+                else if (line.find("NOT CONNECTED") != std::string::npos ||
+                         line.find("UNAVAILABLE") != std::string::npos) tone = Tone::warning;
+                else if (line.find("RECORD TABLE") != std::string::npos ||
+                         line == "KEYBOARD" || line == "FILESYSTEM STORAGE" ||
+                         line == "RAW DATA INVENTORY") tone = Tone::accent;
+                else if (line.rfind("---", 0) == 0) tone = Tone::muted;
+                const bool selectedRow = (state.section == 1 || state.section == 2) &&
+                    line.rfind("> ", 0) == 0;
+                tuiPut(row++, bodyX, line, bodyWidth, tone, selectedRow);
+            }
         }
     }
 
@@ -625,56 +789,71 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         const int sw = rightWidth - 4;
         int sy = contentY + 2;
         const std::vector<std::pair<std::string, std::string>> metrics = {
-            {"Storage", paths.storageState.ok ? "READY" : "ERROR"},
-            {"Contacts", std::to_string(state.people.size())},
-            {"Raw inputs", std::to_string(state.inputs.size())},
-            {"Raw files", std::to_string(state.rawFiles)},
-            {"Model", state.aiReady ? "READY" : "OFFLINE"}
+            {"STORAGE", paths.storageState.ok ? "READY" : "ERROR"},
+            {"CONTACTS", std::to_string(state.people.size())},
+            {"RAW INPUTS", std::to_string(state.inputs.size())},
+            {"RAW FILES", std::to_string(state.rawFiles)},
+            {"LOCAL MODEL", state.aiReady ? "READY" : "OFFLINE"}
         };
         for (const auto& metric : metrics) {
             if (sy >= contentY + statusHeight - 1) break;
-            const Tone tone = metric.second == "READY" ? Tone::success :
-                (metric.second == "ERROR" || metric.second == "OFFLINE" ? Tone::warning : Tone::primary);
-            tuiPut(sy++, sx, metric.first + ": " + metric.second, sw, tone);
+            const bool good = metric.second == "READY";
+            const bool bad = metric.second == "ERROR" || metric.second == "OFFLINE";
+            const Tone tone = good ? Tone::success : (bad ? Tone::warning : Tone::primary);
+            tuiPut(sy++, sx, metric.first + "  " + metric.second, sw, tone);
         }
-        const int qy = contentY + statusHeight + 1;
-        const std::vector<std::string> actions = {"F1  Help", "F2  Search", "F3  Capture",
-            "F5  Refresh", "TAB Focus", "ENTER Open"};
-        int ay = qy;
+
+        const int shortcutY = contentY + statusHeight + 2;
+        const std::vector<std::string> actions = {
+            "F1   Help", "F2   Search", "F3   Capture",
+            "F5   Refresh", "TAB  Focus", "ENTER  Open"
+        };
+        int ay = shortcutY;
         for (const auto& action : actions) {
             if (ay >= contentY + contentHeight - 1) break;
             tuiPut(ay++, sx, action, sw, Tone::accent);
         }
     }
 
+    tuiSurfaceFill(1, footerY, width, 3, kTuiSurface);
+    std::string divider;
+    divider.reserve(static_cast<std::size_t>(width) * 3);
+    for (int i = 0; i < width; ++i) divider += "─";
+    tuiPut(footerY, 1, divider, width, Tone::muted);
+    const std::string commandLine = state.command.empty() && !state.editingCommand
+        ? "COMMAND  >  Type a command or enter raw text"
+        : "COMMAND  >  " + state.command;
+    tuiColorPut(footerY + 1, 3, commandLine, width - 5,
+        kTuiIvory, kTuiSurface, true);
+    tuiColorPut(footerY + 2, 3,
+        "F1 HELP   F2 SEARCH   F3 CAPTURE   F5 REFRESH   TAB FOCUS   ENTER OPEN   PGUP/PGDN SCROLL   ESC CLEAR",
+        width - 6, kTuiMuted, kTuiSurface);
+
+    if (state.editingCommand) {
+        const std::string beforeCursor = state.command.substr(0, state.commandCursor);
+        std::cout << "\x1b[?25h\x1b[" << footerY + 1 << ';'
+            << std::min(width - 2, 14 + tuiColumns(beforeCursor)) << 'H';
+    } else {
+        std::cout << "\x1b[?25l";
+    }
+
     if (state.modalOpen) {
         const int modalWidth = std::min(centerWidth - 4, std::max(42, width / 2));
-        const int modalHeight = std::min(static_cast<int>(state.modalLines.size()) + 4, contentHeight - 2);
+        const int modalHeight = std::min(
+            static_cast<int>(state.modalLines.size()) + 4, contentHeight - 2);
         const int modalX = centerX + std::max(1, (centerWidth - modalWidth) / 2);
         const int modalY = contentY + std::max(1, (contentHeight - modalHeight) / 2);
+        tuiSurfaceFill(modalX + 1, modalY + 1, modalWidth - 2, modalHeight - 2, kTuiRaised);
         tuiBox(modalX, modalY, modalWidth, modalHeight, state.modalTitle);
         int modalRow = modalY + 2;
         for (const auto& modalLine : state.modalLines) {
             if (modalRow >= modalY + modalHeight - 1) break;
-            tuiPut(modalRow++, modalX + 2, modalLine, modalWidth - 4,
-                modalLine.find("Confirm") != std::string::npos ? Tone::warning : Tone::primary);
+            const bool confirm = modalLine.find("Confirm") != std::string::npos;
+            tuiColorPut(modalRow++, modalX + 2, modalLine, modalWidth - 4,
+                confirm ? kTuiAmber : kTuiIvory, kTuiRaised, confirm);
         }
     }
 
-    tuiPut(footerY, 1, "+" + std::string(static_cast<std::size_t>(width - 2), '-') + "+", width, Tone::muted);
-    const std::string commandLine = state.command.empty() && !state.editingCommand
-        ? "RDLIT> Enter command or raw text..."
-        : "RDLIT> " + state.command;
-    tuiPut(footerY + 1, 3, commandLine, width - 5,
-        state.editingCommand ? Tone::primary : Tone::muted);
-    tuiPut(footerY + 2, 3, "F1 Help  F2 Search  F3 Capture  F5 Refresh  TAB Focus  ENTER Open  PGUP/PGDN Scroll  ESC Clear", width - 6, Tone::muted);
-    if (state.editingCommand) {
-        const std::string beforeCursor = state.command.substr(0, state.commandCursor);
-        std::cout << "\x1b[?25h\x1b[" << footerY + 1 << ';'
-                  << std::min(width - 2, 10 + tuiColumns(beforeCursor)) << 'H';
-    } else {
-        std::cout << "\x1b[?25l";
-    }
     std::cout.flush();
 #endif
 }
@@ -1041,5 +1220,3 @@ void runTerminalUi(RuntimePaths& paths) {
     std::cout << "\x1b[?25h\x1b[?1049l" << std::flush;
 #endif
 }
-
-[executed on device: belfegor442-PC (965bb0b3-d3cd-4c3c-9c38-a27340ff338d)]
