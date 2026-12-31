@@ -456,6 +456,11 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     } else {
         switch (state.section) {
         case 0: {
+            const std::size_t maxRecords = std::max({state.people.size(), state.inputs.size(), state.rawFiles, std::size_t{1}});
+            const auto volumeBar = [maxRecords](std::size_t count) {
+                const std::size_t cells = count == 0 ? 0 : std::max<std::size_t>(1, (count * 20) / maxRecords);
+                return std::string(std::min<std::size_t>(20, cells), '#');
+            };
             lines = {
                 "RDLIT WORKSPACE  /  OPERATIONAL OVERVIEW",
                 "Local-first records, source material and review workspace.",
@@ -469,9 +474,9 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                 "+-----------------------------------------------------+",
                 "",
                 "RECORD VOLUME  [relative counts]",
-                "Contacts   " + std::string(std::min<std::size_t>(20, state.people.size()), '#'),
-                "Raw inputs " + std::string(std::min<std::size_t>(20, state.inputs.size()), '#'),
-                "Raw files  " + std::string(std::min<std::size_t>(20, state.rawFiles), '#'),
+                "Contacts   " + volumeBar(state.people.size()),
+                "Raw inputs " + volumeBar(state.inputs.size()),
+                "Raw files  " + volumeBar(state.rawFiles),
                 "",
                 "RECENT ACTIVITY"
             };
