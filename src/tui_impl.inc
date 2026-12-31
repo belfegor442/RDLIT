@@ -286,17 +286,17 @@ struct TuiRgb {
     int b;
 };
 
-constexpr TuiRgb kTuiBackground{10, 16, 11};
-constexpr TuiRgb kTuiSurface{18, 27, 19};
-constexpr TuiRgb kTuiRaised{25, 37, 26};
-constexpr TuiRgb kTuiBorder{52, 72, 53};
-constexpr TuiRgb kTuiGreen{181, 213, 150};
-constexpr TuiRgb kTuiIvory{224, 229, 207};
-constexpr TuiRgb kTuiMuted{126, 145, 123};
-constexpr TuiRgb kTuiSuccess{143, 196, 137};
-constexpr TuiRgb kTuiAmber{225, 181, 111};
-constexpr TuiRgb kTuiRed{205, 123, 108};
-constexpr TuiRgb kTuiBlue{139, 173, 180};
+constexpr TuiRgb kTuiBackground{12, 17, 29};
+constexpr TuiRgb kTuiSurface{29, 36, 51};
+constexpr TuiRgb kTuiRaised{39, 48, 65};
+constexpr TuiRgb kTuiBorder{91, 108, 128};
+constexpr TuiRgb kTuiGreen{137, 215, 226};
+constexpr TuiRgb kTuiIvory{225, 232, 241};
+constexpr TuiRgb kTuiMuted{145, 159, 178};
+constexpr TuiRgb kTuiSuccess{112, 190, 169};
+constexpr TuiRgb kTuiAmber{226, 183, 116};
+constexpr TuiRgb kTuiRed{218, 126, 137};
+constexpr TuiRgb kTuiBlue{119, 177, 220};
 
 TuiRgb tuiToneColor(Tone tone) {
     switch (tone) {
@@ -553,23 +553,31 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     }
 
     std::cout << "\x1b[?25l";
-    tuiSurfaceFill(1, 1, width, 4, kTuiSurface);
-    tuiBox(1, 1, width, 4);
+    tuiSurfaceFill(1, 1, width, 5, kTuiSurface);
+    tuiBox(1, 1, width, 3);
     tuiColorPut(2, 3, "RDLIT", 7, kTuiBackground, kTuiGreen, true);
-    tuiPut(2, 12, "RAW DATA  /  LOCAL INTELLIGENCE TERMINAL",
-        std::max(12, width - 48), Tone::accent);
-    const int badgeWidth = std::min(34, std::max(22, width / 4));
-    const int badgeX = width - badgeWidth - 2;
-    tuiColorPut(2, badgeX, "VERSION  0.6.1", badgeWidth, kTuiMuted, kTuiRaised);
-    const std::string headerStatus = state.notification.empty()
-        ? "LOCAL-FIRST WORKSPACE  /  PRIVATE BY DESIGN"
-        : "NOTICE  /  " + state.notification;
-    tuiColorPut(3, 3, "RECORDS   /   SOURCE MATERIAL   /   REVIEW",
-        std::max(12, badgeX - 5), kTuiMuted, kTuiSurface);
-    tuiColorPut(3, badgeX, headerStatus, badgeWidth,
-        state.notification.empty() ? kTuiSuccess : kTuiAmber, kTuiRaised);
+    const std::string activeTab = std::string("[ ") + kTuiSections[state.section] + " ]";
+    tuiColorPut(2, 12, activeTab, std::min(tuiColumns(activeTab), std::max(12, width - 42)),
+        kTuiBackground, kTuiGreen, true);
+    const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::tm localTime{};
+#ifdef _WIN32
+    localtime_s(&localTime, &now);
+#else
+    localtime_r(&now, &localTime);
+#endif
+    char clockText[16]{};
+    std::strftime(clockText, sizeof(clockText), "%H:%M:%S", &localTime);
+    const int clockX = std::max(14, width - 31);
+    tuiColorPut(2, clockX, clockText, 10, kTuiIvory, kTuiRaised, true);
+    tuiColorPut(3, 3, "LOCAL-FIRST  /  PRIVATE STORAGE  /  CONTROLLED REVIEW",
+        width - 6, kTuiMuted, kTuiSurface);
+    tuiColorPut(4, 3, "[F1] HELP   [F2] SEARCH   [F3] CAPTURE   [F5] REFRESH   [TAB] SWITCH PANEL",
+        width - 6, kTuiIvory, kTuiSurface);
+    const std::string pathLabel = "RDLIT://WORKSPACE/" + std::string(kTuiSections[state.section]);
+    tuiColorPut(5, 3, "LOCATION  " + pathLabel, width - 6, kTuiBlue, kTuiBackground);
 
-    const int contentY = 5;
+    const int contentY = 6;
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
     const int leftWidth = std::max(20, std::min(25, width / 7));
@@ -590,9 +598,9 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         tuiSurfaceFill(rightX, contentY, rightWidth, statusHeight, kTuiSurface);
         tuiSurfaceFill(rightX, contentY + statusHeight, rightWidth,
             contentHeight - statusHeight, kTuiSurface);
-        tuiBox(rightX, contentY, rightWidth, statusHeight, "SYSTEM HEALTH");
+        tuiBox(rightX, contentY, rightWidth, statusHeight, "SELECTION PREVIEW");
         tuiBox(rightX, contentY + statusHeight, rightWidth,
-            contentHeight - statusHeight, "SHORTCUTS");
+            contentHeight - statusHeight, "SESSION / ACTIVITY");
     }
 
     const int navWidth = leftWidth - 2;
@@ -788,30 +796,53 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         const int sx = rightX + 2;
         const int sw = rightWidth - 4;
         int sy = contentY + 2;
-        const std::vector<std::pair<std::string, std::string>> metrics = {
-            {"STORAGE", paths.storageState.ok ? "READY" : "ERROR"},
-            {"CONTACTS", std::to_string(state.people.size())},
-            {"RAW INPUTS", std::to_string(state.inputs.size())},
-            {"RAW FILES", std::to_string(state.rawFiles)},
-            {"LOCAL MODEL", state.aiReady ? "READY" : "OFFLINE"}
-        };
-        for (const auto& metric : metrics) {
+        std::vector<std::pair<std::string, Tone>> preview;
+        if (state.section == 1 && state.selectedPerson < state.people.size()) {
+            const auto& person = state.people[state.selectedPerson];
+            preview = {
+                {"NAME  " + person.name, Tone::accent},
+                {"ID  " + person.id, Tone::info},
+                {"EMAIL  " + (person.email.empty() ? std::string("—") : person.email), Tone::primary},
+                {"CREATED  " + (person.createdUtc.empty() ? std::string("—") : person.createdUtc), Tone::muted},
+                {"UPDATED  " + (person.updatedUtc.empty() ? std::string("—") : person.updatedUtc), Tone::muted}
+            };
+        } else if (state.section == 2 && state.selectedInput < state.inputs.size()) {
+            const auto& item = state.inputs[state.selectedInput];
+            preview = {
+                {"INPUT  " + item.id, Tone::accent},
+                {"KIND  " + item.kind, Tone::info},
+                {"SOURCE  " + item.source, Tone::primary},
+                {"STATE  " + item.processingState, Tone::success},
+                {"SIZE  " + std::to_string(item.originalBytes) + " B", Tone::muted},
+                {"REDACTIONS  " + std::to_string(item.redactionCount), Tone::muted}
+            };
+        } else {
+            preview = {
+                {"STORAGE  " + std::string(paths.storageState.ok ? "READY" : "ERROR"),
+                    paths.storageState.ok ? Tone::success : Tone::warning},
+                {"CONTACTS  " + std::to_string(state.people.size()), Tone::primary},
+                {"RAW INPUTS  " + std::to_string(state.inputs.size()), Tone::primary},
+                {"RAW FILES  " + std::to_string(state.rawFiles), Tone::primary},
+                {"LOCAL MODEL  " + std::string(state.aiReady ? "READY" : "OFFLINE"),
+                    state.aiReady ? Tone::success : Tone::warning}
+            };
+        }
+        for (const auto& item : preview) {
             if (sy >= contentY + statusHeight - 1) break;
-            const bool good = metric.second == "READY";
-            const bool bad = metric.second == "ERROR" || metric.second == "OFFLINE";
-            const Tone tone = good ? Tone::success : (bad ? Tone::warning : Tone::primary);
-            tuiPut(sy++, sx, metric.first + "  " + metric.second, sw, tone);
+            tuiPut(sy++, sx, item.first, sw, item.second);
         }
 
-        const int shortcutY = contentY + statusHeight + 2;
+        int ay = contentY + statusHeight + 2;
+        for (const auto& activity : state.recentActivity) {
+            if (ay >= contentY + contentHeight - 1) break;
+            tuiPut(ay++, sx, "> " + activity, sw, Tone::accent);
+        }
         const std::vector<std::string> actions = {
-            "F1   Help", "F2   Search", "F3   Capture",
-            "F5   Refresh", "TAB  Focus", "ENTER  Open"
+            "F1 HELP  /  F2 SEARCH", "F3 CAPTURE  /  F5 REFRESH", "TAB FOCUS  /  ENTER OPEN"
         };
-        int ay = shortcutY;
         for (const auto& action : actions) {
             if (ay >= contentY + contentHeight - 1) break;
-            tuiPut(ay++, sx, action, sw, Tone::accent);
+            tuiPut(ay++, sx, action, sw, Tone::muted);
         }
     }
 
