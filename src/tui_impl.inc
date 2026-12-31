@@ -748,6 +748,7 @@ int tuiReadKey() {
 
 void runTerminalUi(RuntimePaths& paths) {
 #ifdef _WIN32
+    SetConsoleTitleW(L"RDLIT");
     TuiInputMode inputMode;
     TuiState state;
     wchar_t pendingHighSurrogate = 0;
