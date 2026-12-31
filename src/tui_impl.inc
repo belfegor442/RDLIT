@@ -64,6 +64,7 @@ std::string tuiFit(std::string_view value, int columns) {
             ++i;
             continue;
         }
+
         const std::size_t next = tuiNextUtf8(value, i);
         const int cellWidth = tuiCodepointWidth(value, i);
         if (cellWidth > columns - used) break;
@@ -116,12 +117,14 @@ int tuiCodepointWidth(std::string_view value, std::size_t position) {
         codepoint = (codepoint << 6) | (continuation & 0x3F);
     }
 
+    // Combining marks occupy no additional terminal cell.
     if ((codepoint >= 0x0300 && codepoint <= 0x036F) ||
         (codepoint >= 0x1AB0 && codepoint <= 0x1AFF) ||
         (codepoint >= 0x1DC0 && codepoint <= 0x1DFF) ||
         (codepoint >= 0x20D0 && codepoint <= 0x20FF) ||
         (codepoint >= 0xFE20 && codepoint <= 0xFE2F)) return 0;
 
+    // Common East Asian full-width characters and emoji occupy two cells.
     if (codepoint >= 0x1100 &&
         (codepoint <= 0x115F || codepoint == 0x2329 || codepoint == 0x232A ||
          (codepoint >= 0x2E80 && codepoint <= 0xA4CF && codepoint != 0x303F) ||
@@ -673,7 +676,81 @@ void runTerminalUi(RuntimePaths& paths) {
     while (state.running) {
         tuiDraw(state, paths);
         int key = _getwch();
+
+        // Command editing owns the keyboard while active. Navigation shortcuts
+        // must not steal focus or execute actions in the middle of a command.
+        if (state.editingCommand) {
+            if (key == 0 || key == 0xE0) {
+                if (pendingHighSurrogate != 0) pendingHighSurrogate = 0;
+                const int ext = _getwch();
+                switch (ext) {
+                case 75:
+                    state.commandCursor = tuiPreviousUtf8(state.command, state.commandCursor);
+                    break;
+                case 77:
+                    state.commandCursor = tuiNextUtf8(state.command, state.commandCursor);
+                    break;
+                case 71:
+                    state.commandCursor = 0;
+                    break;
+                case 79:
+                    state.commandCursor = state.command.size();
+                    break;
+                case 83:
+                    if (state.commandCursor < state.command.size()) {
+                        const std::size_t next = tuiNextUtf8(state.command, state.commandCursor);
+                        state.command.erase(state.commandCursor, next - state.commandCursor);
+                    }
+                    break;
+                default:
+                    break; // Navigation and function keys do not hijack command editing.
+                }
+                continue;
+            }
+
+            if (key == 13) {
+                const std::string command = state.command;
+                tuiRunCommand(state, paths, command);
+                pendingHighSurrogate = 0;
+                continue;
+            }
+            if (key == 27 || key == 3) {
+                state.command.clear();
+                state.commandCursor = 0;
+                state.editingCommand = false;
+                pendingHighSurrogate = 0;
+                continue;
+            }
+            if (key == 8) {
+                if (state.commandCursor > 0) {
+                    const std::size_t previous = tuiPreviousUtf8(state.command, state.commandCursor);
+                    state.command.erase(previous, state.commandCursor - previous);
+                    state.commandCursor = previous;
+                }
+                pendingHighSurrogate = 0;
+                continue;
+            }
+            if (key == 9) {
+                pendingHighSurrogate = 0;
+                continue; // TAB is reserved for focus navigation outside the editor.
+            }
+            if (key >= 32 && key <= 0xFFFF && state.command.size() < 2048) {
+                std::string encoded;
+                tuiAppendWide(encoded, static_cast<wchar_t>(key), pendingHighSurrogate);
+                if (!encoded.empty()) {
+                    state.command.insert(state.commandCursor, encoded);
+                    state.commandCursor += encoded.size();
+                }
+                continue;
+            }
+
+            // Do not carry an unmatched UTF-16 high surrogate across unrelated keys.
+            if (pendingHighSurrogate != 0) pendingHighSurrogate = 0;
+            continue;
+        }
+
         if (key == 0 || key == 0xE0) {
+            if (pendingHighSurrogate != 0) pendingHighSurrogate = 0;
             const int ext = _getwch();
             switch (ext) {
             case 72:
