@@ -553,11 +553,25 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     }
 
     std::cout << "\x1b[?25l";
-    tuiSurfaceFill(1, 1, width, 5, kTuiSurface);
-    tuiBox(1, 1, width, 3);
-    tuiColorPut(2, 3, "RDLIT", 7, kTuiBackground, kTuiGreen, true);
+    // Full RDLIT wordmark banner: preserve the supplied ASCII lettering exactly.
+    tuiSurfaceFill(1, 1, width, 12, kTuiSurface);
+    const std::string_view logo[] = {
+        " /$$$$$$$  /$$$$$$$  /$$       /$$$$$$ /$$$$$$$$",
+        "| $$__  $$| $$__  $$| $$      |_  $$_/|__  $$__/",
+        "| $$  \\ $$| $$  \\ $$| $$        | $$     | $$   ",
+        "| $$$$$$$/| $$  | $$| $$        | $$     | $$   ",
+        "| $$__  $$| $$  | $$| $$        | $$     | $$   ",
+        "| $$  \\ $$| $$  | $$| $$        | $$     | $$   ",
+        "| $$  | $$| $$$$$$$/| $$$$$$$$ /$$$$$$   | $$   ",
+        "|__/  |__/|_______/ |________/|______/   |__/    "
+    };
+    for (std::size_t i = 0; i < sizeof(logo) / sizeof(logo[0]); ++i)
+        tuiColorPut(2 + static_cast<int>(i), 3, logo[i], width - 6,
+            kTuiGreen, kTuiSurface, true);
+
     const std::string activeTab = std::string("[ ") + kTuiSections[state.section] + " ]";
-    tuiColorPut(2, 12, activeTab, std::min(tuiColumns(activeTab), std::max(12, width - 42)),
+    const int infoX = std::min(width - 25, 55);
+    tuiColorPut(3, infoX, activeTab, std::max(12, width - infoX - 2),
         kTuiBackground, kTuiGreen, true);
     const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm localTime{};
@@ -568,16 +582,16 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
 #endif
     char clockText[16]{};
     std::strftime(clockText, sizeof(clockText), "%H:%M:%S", &localTime);
-    const int clockX = std::max(14, width - 31);
+    const int clockX = std::max(infoX, width - 12);
     tuiColorPut(2, clockX, clockText, 10, kTuiIvory, kTuiRaised, true);
-    tuiColorPut(3, 3, "LOCAL-FIRST  /  PRIVATE STORAGE  /  CONTROLLED REVIEW",
-        width - 6, kTuiMuted, kTuiSurface);
-    tuiColorPut(4, 3, "[F1] HELP   [F2] SEARCH   [F3] CAPTURE   [F5] REFRESH   [TAB] SWITCH PANEL",
-        width - 6, kTuiIvory, kTuiSurface);
+    tuiColorPut(6, infoX, "RDLIT  /  WORKSPACE", width - infoX - 2,
+        kTuiIvory, kTuiSurface, true);
+    tuiColorPut(8, infoX, "[F1] HELP  [F2] SEARCH", width - infoX - 2,
+        kTuiMuted, kTuiSurface);
     const std::string pathLabel = "RDLIT://WORKSPACE/" + std::string(kTuiSections[state.section]);
-    tuiColorPut(5, 3, "LOCATION  " + pathLabel, width - 6, kTuiBlue, kTuiBackground);
+    tuiColorPut(11, 3, "LOCATION  " + pathLabel, width - 6, kTuiBlue, kTuiBackground);
 
-    const int contentY = 6;
+    const int contentY = 13;
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
     const int leftWidth = std::max(20, std::min(25, width / 7));
