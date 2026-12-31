@@ -9,7 +9,7 @@ struct AppConfig {
     std::filesystem::path storageRoot;
     bool createStorageIfMissing = true;
     std::string aiBackend = "disabled";
-    std::string aiModel = "rdlit-extractor:0.1.1";
+    std::string aiModel = "rdlit-extractor:0.1.7";
     bool aiEnabled = false;
 };
 
