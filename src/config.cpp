@@ -36,7 +36,8 @@ bool parseString(const std::string& raw, std::string& value) {
     for (std::size_t i = 1; i + 1 < text.size(); ++i) {
         char ch = text[i];
         if (quote == '"' && ch == '\\') {
-            if (++i + 1 > text.size()) return false;
+            // The final quote is the closing delimiter, not an escape target.
+            if (++i >= text.size() - 1) return false;
             switch (text[i]) {
             case '\\': value.push_back('\\'); break;
             case '"': value.push_back('"'); break;
@@ -46,6 +47,7 @@ bool parseString(const std::string& raw, std::string& value) {
             default: return false;
             }
         } else {
+            if (quote == '"' && ch == '"') return false;
             value.push_back(ch);
         }
     }
