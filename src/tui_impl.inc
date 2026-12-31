@@ -17,6 +17,11 @@ struct TuiState {
     std::size_t rawFiles = 0;
     bool aiReady = false;
     std::string metricsError;
+    std::vector<std::string> recentActivity;
+    std::string notification;
+    bool modalOpen = false;
+    std::string modalTitle;
+    std::vector<std::string> modalLines;
 };
 
 constexpr const char* kTuiSections[] = {
@@ -349,6 +354,9 @@ bool tuiRunCommand(TuiState& state, RuntimePaths& paths, const std::string& comm
     }
     state.resultTitle = command;
     state.resultScroll = 0;
+    state.recentActivity.insert(state.recentActivity.begin(), "COMMAND  " + command);
+    if (state.recentActivity.size() > 6) state.recentActivity.resize(6);
+    state.notification = "Executed: " + command;
     if (!keepRunning) state.running = false;
     state.command.clear();
     state.commandCursor = 0;
@@ -391,7 +399,10 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     std::cout << "\x1b[?25l";
     tuiBox(1, 1, width, 4);
     tuiPut(2, 3, "RDLIT 0.6.1  |  RAW DATA LOCAL INTELLIGENCE TERMINAL", width - 6, Tone::primary);
-    tuiPut(3, 3, "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE", width - 6, Tone::muted);
+    const std::string headerStatus = state.notification.empty()
+        ? "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE"
+        : "NOTICE  /  " + state.notification;
+    tuiPut(3, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
 
     const int contentY = 5;
     const int footerY = height - 3;
@@ -444,30 +455,43 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         lines.insert(lines.end(), resultLines.begin(), resultLines.end());
     } else {
         switch (state.section) {
-        case 0:
+        case 0: {
             lines = {
-                "RDLIT WORKSPACE",
-                "A local-first terminal for raw data, contacts and evidence-backed records.",
+                "RDLIT WORKSPACE  /  OPERATIONAL OVERVIEW",
+                "Local-first records, source material and review workspace.",
                 "",
-                "WORKSPACE SUMMARY",
-                "Contacts      : " + std::to_string(state.people.size()),
-                "Raw inputs    : " + std::to_string(state.inputs.size()),
-                "Raw Data files: " + std::to_string(state.rawFiles),
-                "Storage       : " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"),
-                "Local model   : " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"),
+                "+---------------- WORKSPACE INVENTORY ----------------+",
+                "  CONTACTS       " + std::to_string(state.people.size()),
+                "  RAW INPUTS     " + std::to_string(state.inputs.size()),
+                "  RAW DATA FILES " + std::to_string(state.rawFiles),
+                "  STORAGE        " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"),
+                "  LOCAL MODEL    " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"),
+                "+-----------------------------------------------------+",
                 "",
-                "Select a section on the left or enter a command below.",
-                "Raw text is saved before local AI interpretation."
+                "RECORD VOLUME  [relative counts]",
+                "Contacts   " + std::string(std::min<std::size_t>(20, state.people.size()), '#'),
+                "Raw inputs " + std::string(std::min<std::size_t>(20, state.inputs.size()), '#'),
+                "Raw files  " + std::string(std::min<std::size_t>(20, state.rawFiles), '#'),
+                "",
+                "RECENT ACTIVITY"
             };
+            if (state.recentActivity.empty()) lines.push_back("  No commands executed in this session.");
+            else for (const auto& activity : state.recentActivity) lines.push_back("  " + activity);
+            lines.push_back("");
+            lines.push_back("EXPLORER  |  Contacts and Raw Inputs are available as tables.");
             break;
+        }
         case 1: {
-            lines = {"CONTACT RECORDS", "Select a person and press Enter to inspect the dossier.", ""};
+            lines = {"CONTACT EXPLORER  /  RECORD TABLE", "Select a row and press Enter to inspect the dossier.", "", "#   NAME                                      RECORD ID", "--- ----------------------------------------- ----------------"};
             if (state.people.empty()) lines.push_back("No contacts stored.");
             const std::size_t visiblePeople = static_cast<std::size_t>(std::max(4, contentHeight - 7));
             const std::size_t firstPerson = state.selectedPerson >= visiblePeople ? state.selectedPerson - visiblePeople + 1 : 0;
             for (std::size_t i = firstPerson; i < state.people.size() && i < firstPerson + visiblePeople; ++i) {
-                lines.push_back((i == state.selectedPerson ? "> " : "  ") +
-                    state.people[i].name + "  [" + state.people[i].id + "]");
+                std::ostringstream tableRow;
+                tableRow << (i == state.selectedPerson ? "> " : "  ") << std::setw(2) << (i + 1)
+                         << "  " << std::left << std::setw(41) << state.people[i].name
+                         << " " << state.people[i].id;
+                lines.push_back(tableRow.str());
             }
             if (state.people.size() > visiblePeople)
                 lines.push_back("Showing " + std::to_string(firstPerson + 1) + "-" +
@@ -476,14 +500,18 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             break;
         }
         case 2: {
-            lines = {"RAW INPUT QUEUE", "Committed source text and integrity metadata.", ""};
+            lines = {"RAW INPUT EXPLORER  /  RECORD TABLE", "Committed source text and integrity metadata.", "", "#   INPUT ID                 STATE                 ORIGINAL SIZE", "--- ----------------------- --------------------- -------------"};
             if (state.inputs.empty()) lines.push_back("No raw inputs stored.");
             const std::size_t visibleInputs = static_cast<std::size_t>(std::max(4, contentHeight - 7));
             const std::size_t firstInput = state.selectedInput >= visibleInputs ? state.selectedInput - visibleInputs + 1 : 0;
             for (std::size_t i = firstInput; i < state.inputs.size() && i < firstInput + visibleInputs; ++i) {
                 const auto& item = state.inputs[i];
-                lines.push_back((i == state.selectedInput ? "> " : "  ") + item.id +
-                    "  |  " + item.processingState + "  |  " + std::to_string(item.originalBytes) + " bytes");
+                std::ostringstream tableRow;
+                tableRow << (i == state.selectedInput ? "> " : "  ") << std::setw(2) << (i + 1)
+                         << "  " << std::left << std::setw(23) << item.id
+                         << " " << std::setw(21) << item.processingState
+                         << " " << item.originalBytes << " B";
+                lines.push_back(tableRow.str());
             }
             if (state.inputs.size() > visibleInputs)
                 lines.push_back("Showing " + std::to_string(firstInput + 1) + "-" +
@@ -614,6 +642,20 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         }
     }
 
+    if (state.modalOpen) {
+        const int modalWidth = std::min(centerWidth - 4, std::max(42, width / 2));
+        const int modalHeight = std::min(static_cast<int>(state.modalLines.size()) + 4, contentHeight - 2);
+        const int modalX = centerX + std::max(1, (centerWidth - modalWidth) / 2);
+        const int modalY = contentY + std::max(1, (contentHeight - modalHeight) / 2);
+        tuiBox(modalX, modalY, modalWidth, modalHeight, state.modalTitle);
+        int modalRow = modalY + 2;
+        for (const auto& modalLine : state.modalLines) {
+            if (modalRow >= modalY + modalHeight - 1) break;
+            tuiPut(modalRow++, modalX + 2, modalLine, modalWidth - 4,
+                modalLine.find("Confirm") != std::string::npos ? Tone::warning : Tone::primary);
+        }
+    }
+
     tuiPut(footerY, 1, "+" + std::string(static_cast<std::size_t>(width - 2), '-') + "+", width, Tone::muted);
     const std::string commandLine = state.command.empty() && !state.editingCommand
         ? "RDLIT> Enter command or raw text..."
@@ -674,7 +716,11 @@ void tuiActivateSection(TuiState& state, RuntimePaths& paths) {
     case 5: tuiRunCommand(state, paths, ":model"); break;
     case 6: tuiRunCommand(state, paths, ":storage"); break;
     case 7: tuiRunCommand(state, paths, ":help"); break;
-    case 8: state.running = false; break;
+    case 8:
+        state.modalOpen = true;
+        state.modalTitle = "CLOSE RDLIT";
+        state.modalLines = {"Close the current terminal session?", "", "No records or files will be deleted.", "", "Y / ENTER  Confirm exit", "N / ESC     Return to workspace"};
+        break;
     default: break;
     }
 }
@@ -769,6 +815,20 @@ void runTerminalUi(RuntimePaths& paths) {
     while (state.running) {
         tuiDraw(state, paths);
         int key = tuiReadKey();
+
+        if (state.modalOpen) {
+            if (key == 27 || key == 'n' || key == 'N') {
+                state.modalOpen = false;
+                state.modalTitle.clear();
+                state.modalLines.clear();
+                state.section = 0;
+                state.workspaceFocus = false;
+            } else if (key == 13 || key == 'y' || key == 'Y') {
+                state.modalOpen = false;
+                state.running = false;
+            }
+            continue;
+        }
 
         // Command editing owns the keyboard while active. Navigation shortcuts
         // must not steal focus or execute actions in the middle of a command.
