@@ -43,6 +43,9 @@ bool tuiHasInteractiveConsole() {
 #endif
 }
 
+std::size_t tuiNextUtf8(std::string_view value, std::size_t position);
+int tuiCodepointWidth(std::string_view value, std::size_t position);
+
 std::string tuiFit(std::string_view value, int columns) {
     if (columns <= 0) return {};
     std::string result;
@@ -57,18 +60,16 @@ std::string tuiFit(std::string_view value, int columns) {
             ++i;
             continue;
         }
-        if (c < 0x20 && c != '\t') {
+        if (c < 0x20 || c == 0x7F) {
             ++i;
             continue;
         }
-        std::size_t bytes = 1;
-        if ((c & 0xE0) == 0xC0) bytes = 2;
-        else if ((c & 0xF0) == 0xE0) bytes = 3;
-        else if ((c & 0xF8) == 0xF0) bytes = 4;
-        bytes = std::min(bytes, value.size() - i);
-        result.append(value.substr(i, bytes));
-        i += bytes;
-        ++used;
+        const std::size_t next = tuiNextUtf8(value, i);
+        const int cellWidth = tuiCodepointWidth(value, i);
+        if (cellWidth > columns - used) break;
+        result.append(value.substr(i, next - i));
+        used += cellWidth;
+        i = next;
     }
     if (used < columns) result.append(static_cast<std::size_t>(columns - used), ' ');
     return result;
@@ -91,10 +92,61 @@ std::string tuiStripAnsi(std::string_view input) {
     return output;
 }
 
+int tuiCodepointWidth(std::string_view value, std::size_t position) {
+    if (position >= value.size()) return 0;
+
+    const unsigned char first = static_cast<unsigned char>(value[position]);
+    unsigned int codepoint = first;
+    std::size_t bytes = 1;
+
+    if ((first & 0xE0) == 0xC0 && position + 1 < value.size()) {
+        codepoint = first & 0x1F;
+        bytes = 2;
+    } else if ((first & 0xF0) == 0xE0 && position + 2 < value.size()) {
+        codepoint = first & 0x0F;
+        bytes = 3;
+    } else if ((first & 0xF8) == 0xF0 && position + 3 < value.size()) {
+        codepoint = first & 0x07;
+        bytes = 4;
+    }
+
+    for (std::size_t i = 1; i < bytes; ++i) {
+        const unsigned char continuation = static_cast<unsigned char>(value[position + i]);
+        if ((continuation & 0xC0) != 0x80) return 1;
+        codepoint = (codepoint << 6) | (continuation & 0x3F);
+    }
+
+    if ((codepoint >= 0x0300 && codepoint <= 0x036F) ||
+        (codepoint >= 0x1AB0 && codepoint <= 0x1AFF) ||
+        (codepoint >= 0x1DC0 && codepoint <= 0x1DFF) ||
+        (codepoint >= 0x20D0 && codepoint <= 0x20FF) ||
+        (codepoint >= 0xFE20 && codepoint <= 0xFE2F)) return 0;
+
+    if (codepoint >= 0x1100 &&
+        (codepoint <= 0x115F || codepoint == 0x2329 || codepoint == 0x232A ||
+         (codepoint >= 0x2E80 && codepoint <= 0xA4CF && codepoint != 0x303F) ||
+         (codepoint >= 0xAC00 && codepoint <= 0xD7A3) ||
+         (codepoint >= 0xF900 && codepoint <= 0xFAFF) ||
+         (codepoint >= 0xFE10 && codepoint <= 0xFE19) ||
+         (codepoint >= 0xFE30 && codepoint <= 0xFE6F) ||
+         (codepoint >= 0xFF00 && codepoint <= 0xFF60) ||
+         (codepoint >= 0xFFE0 && codepoint <= 0xFFE6) ||
+         (codepoint >= 0x1F300 && codepoint <= 0x1FAFF) ||
+         (codepoint >= 0x20000 && codepoint <= 0x3FFFD))) return 2;
+
+    return 1;
+}
+
 int tuiColumns(std::string_view value) {
     int columns = 0;
-    for (unsigned char c : value) {
-        if ((c & 0xC0) != 0x80) ++columns;
+    for (std::size_t i = 0; i < value.size();) {
+        if (value[i] == '\t') {
+            columns += 4;
+            ++i;
+            continue;
+        }
+        columns += tuiCodepointWidth(value, i);
+        i = tuiNextUtf8(value, i);
     }
     return columns;
 }
@@ -204,13 +256,14 @@ std::vector<std::string> tuiLines(std::string_view input, int width) {
             int chunkColumns = 0;
             for (std::size_t i = 0; i < token.size();) {
                 const std::size_t next = tuiNextUtf8(token, i);
-                if (chunkColumns == width) {
+                const int characterWidth = tuiCodepointWidth(token, i);
+                if (chunkColumns > 0 && chunkColumns + characterWidth > width) {
                     lines.push_back(token.substr(chunkStart, i - chunkStart));
                     chunkStart = i;
                     chunkColumns = 0;
                 }
                 i = next;
-                ++chunkColumns;
+                chunkColumns += characterWidth;
             }
             if (chunkStart < token.size()) current = token.substr(chunkStart);
         }
@@ -255,7 +308,11 @@ void tuiRefresh(TuiState& state, const RuntimePaths& paths) {
 }
 
 bool tuiRunCommand(TuiState& state, RuntimePaths& paths, const std::string& command) {
-    const bool interactiveCapture = lower(trim(command)).rfind(":capture", 0) == 0;
+    const std::string normalizedCommand = lower(trim(command));
+    const bool interactiveCapture = normalizedCommand == ":capture" ||
+        (normalizedCommand.size() > 8 &&
+         std::isspace(static_cast<unsigned char>(normalizedCommand[8])) != 0 &&
+         normalizedCommand.compare(0, 8, ":capture") == 0);
     bool keepRunning = true;
     if (interactiveCapture) {
         // Multiline capture reads from stdin and must show its live prompt.
