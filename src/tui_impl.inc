@@ -396,27 +396,33 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     const int contentY = 5;
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
-    const int leftWidth = std::max(18, std::min(22, width / 5));
-    const int rightWidth = std::max(22, width / 4);
-    const int centerWidth = width - leftWidth - rightWidth - 2;
+    const int leftWidth = std::max(20, std::min(24, width / 6));
+    const bool showRightPanel = width >= 112;
+    const int rightWidth = showRightPanel ? std::max(26, std::min(32, width / 4)) : 0;
+    const int centerWidth = width - leftWidth - (showRightPanel ? rightWidth + 2 : 2);
     const int centerX = leftWidth + 2;
     const int rightX = centerX + centerWidth + 1;
 
-    tuiBox(1, contentY, leftWidth, contentHeight, "NAVIGATION");
-    tuiBox(centerX, contentY, centerWidth, contentHeight, kTuiSections[state.section]);
+    tuiBox(1, contentY, leftWidth, contentHeight, state.workspaceFocus ? "NAVIGATION" : "NAVIGATION *");
+    tuiBox(centerX, contentY, centerWidth, contentHeight,
+        state.workspaceFocus ? kTuiSections[state.section] : (std::string(kTuiSections[state.section]) + " *"));
     const int statusHeight = std::max(7, contentHeight / 2);
-    tuiBox(rightX, contentY, rightWidth, statusHeight, "SYSTEM STATUS");
-    tuiBox(rightX, contentY + statusHeight, rightWidth, contentHeight - statusHeight, "QUICK ACTIONS");
+    if (showRightPanel) {
+        tuiBox(rightX, contentY, rightWidth, statusHeight, "SYSTEM STATUS");
+        tuiBox(rightX, contentY + statusHeight, rightWidth, contentHeight - statusHeight, "QUICK ACTIONS");
+    }
 
     // Repaint panel interiors without clearing the whole terminal. This removes
     // stale text from longer previous frames while keeping updates flicker-free.
     for (int panelRow = contentY + 1; panelRow < contentY + contentHeight - 1; ++panelRow) {
         tuiPut(panelRow, 2, "", leftWidth - 2, Tone::primary);
         tuiPut(panelRow, centerX + 1, "", centerWidth - 2, Tone::primary);
-        if (panelRow < contentY + statusHeight - 1)
-            tuiPut(panelRow, rightX + 1, "", rightWidth - 2, Tone::primary);
-        else if (panelRow > contentY + statusHeight)
-            tuiPut(panelRow, rightX + 1, "", rightWidth - 2, Tone::primary);
+        if (showRightPanel) {
+            if (panelRow < contentY + statusHeight - 1)
+                tuiPut(panelRow, rightX + 1, "", rightWidth - 2, Tone::primary);
+            else if (panelRow > contentY + statusHeight)
+                tuiPut(panelRow, rightX + 1, "", rightWidth - 2, Tone::primary);
+        }
     }
 
     for (int i = 0; i < kTuiSectionCount; ++i) {
@@ -581,34 +587,40 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         }
     }
 
-    const int sx = rightX + 2;
-    const int sw = rightWidth - 4;
-    int sy = contentY + 2;
-    const std::vector<std::pair<std::string, std::string>> metrics = {
-        {"Storage", paths.storageState.ok ? "READY" : "ERROR"},
-        {"Contacts", std::to_string(state.people.size())},
-        {"Raw inputs", std::to_string(state.inputs.size())},
-        {"Raw files", std::to_string(state.rawFiles)},
-        {"Model", state.aiReady ? "READY" : "OFFLINE"}
-    };
-    for (const auto& metric : metrics) {
-        if (sy >= contentY + statusHeight - 1) break;
-        const Tone tone = metric.second == "READY" ? Tone::success :
-            (metric.second == "ERROR" || metric.second == "OFFLINE" ? Tone::warning : Tone::primary);
-        tuiPut(sy++, sx, metric.first + ": " + metric.second, sw, tone);
-    }
-    const int qy = contentY + statusHeight + 1;
-    const std::vector<std::string> actions = {"F1  Help", "F2  Search", "F3  Capture",
-        "F5  Refresh", "TAB Focus", "ENTER Open"};
-    int ay = qy;
-    for (const auto& action : actions) {
-        if (ay >= contentY + contentHeight - 1) break;
-        tuiPut(ay++, sx, action, sw, Tone::accent);
+    if (showRightPanel) {
+        const int sx = rightX + 2;
+        const int sw = rightWidth - 4;
+        int sy = contentY + 2;
+        const std::vector<std::pair<std::string, std::string>> metrics = {
+            {"Storage", paths.storageState.ok ? "READY" : "ERROR"},
+            {"Contacts", std::to_string(state.people.size())},
+            {"Raw inputs", std::to_string(state.inputs.size())},
+            {"Raw files", std::to_string(state.rawFiles)},
+            {"Model", state.aiReady ? "READY" : "OFFLINE"}
+        };
+        for (const auto& metric : metrics) {
+            if (sy >= contentY + statusHeight - 1) break;
+            const Tone tone = metric.second == "READY" ? Tone::success :
+                (metric.second == "ERROR" || metric.second == "OFFLINE" ? Tone::warning : Tone::primary);
+            tuiPut(sy++, sx, metric.first + ": " + metric.second, sw, tone);
+        }
+        const int qy = contentY + statusHeight + 1;
+        const std::vector<std::string> actions = {"F1  Help", "F2  Search", "F3  Capture",
+            "F5  Refresh", "TAB Focus", "ENTER Open"};
+        int ay = qy;
+        for (const auto& action : actions) {
+            if (ay >= contentY + contentHeight - 1) break;
+            tuiPut(ay++, sx, action, sw, Tone::accent);
+        }
     }
 
     tuiPut(footerY, 1, "+" + std::string(static_cast<std::size_t>(width - 2), '-') + "+", width, Tone::muted);
-    tuiPut(footerY + 1, 3, "RDLIT> " + state.command, width - 5, Tone::primary);
-    tuiPut(footerY + 2, 3, "F1 Help   F2 Search   F3 Capture   F5 Refresh   TAB Navigate   ENTER Open   PGUP/PGDN Scroll   HOME/END Jump   ESC Clear", width - 6, Tone::muted);
+    const std::string commandLine = state.command.empty() && !state.editingCommand
+        ? "RDLIT> Enter command or raw text..."
+        : "RDLIT> " + state.command;
+    tuiPut(footerY + 1, 3, commandLine, width - 5,
+        state.editingCommand ? Tone::primary : Tone::muted);
+    tuiPut(footerY + 2, 3, "F1 Help  F2 Search  F3 Capture  F5 Refresh  TAB Focus  ENTER Open  PGUP/PGDN Scroll  ESC Clear", width - 6, Tone::muted);
     if (state.editingCommand) {
         const std::string beforeCursor = state.command.substr(0, state.commandCursor);
         std::cout << "\x1b[?25h\x1b[" << footerY + 1 << ';'
