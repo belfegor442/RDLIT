@@ -409,8 +409,12 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         "| $$  | $$| $$$$$$$/| $$$$$$$$ /$$$$$$   | $$   ",
         "|__/  |__/|_______/ |________/|______/   |__/    "
     };
+    int logoWidth = 0;
     for (std::size_t i = 0; i < sizeof(logo) / sizeof(logo[0]); ++i)
-        tuiPut(2 + static_cast<int>(i), 3, logo[i], width - 6, Tone::primary);
+        logoWidth = std::max(logoWidth, tuiColumns(logo[i]));
+    const int logoX = std::max(2, 1 + (width - logoWidth) / 2);
+    for (std::size_t i = 0; i < sizeof(logo) / sizeof(logo[0]); ++i)
+        tuiPut(2 + static_cast<int>(i), logoX, logo[i], logoWidth, Tone::primary);
 
     const std::string headerStatus = state.notification.empty()
         ? "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE"
@@ -1054,5 +1058,3 @@ void runTerminalUi(RuntimePaths& paths) {
     std::cout << "\x1b[?25h\x1b[?1049l" << std::flush;
 #endif
 }
-
-[executed on device: belfegor442-PC (965bb0b3-d3cd-4c3c-9c38-a27340ff338d)]
