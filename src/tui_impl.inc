@@ -667,6 +667,75 @@ void tuiActivateSection(TuiState& state, RuntimePaths& paths) {
     }
 }
 
+int tuiReadKey() {
+#ifdef _WIN32
+    static int pendingExtended = -1;
+    if (pendingExtended >= 0) {
+        const int key = pendingExtended;
+        pendingExtended = -1;
+        return key;
+    }
+
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    if (input == INVALID_HANDLE_VALUE || input == nullptr) return 27;
+
+    DWORD previousMode = 0;
+    const bool haveMode = GetConsoleMode(input, &previousMode) != 0;
+    if (haveMode) {
+        DWORD mode = previousMode;
+        mode &= ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE |
+                  ENABLE_PROCESSED_INPUT);
+        mode |= ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT;
+        SetConsoleMode(input, mode);
+    }
+
+    INPUT_RECORD event{};
+    DWORD eventsRead = 0;
+    int result = -1;
+    while (result < 0) {
+        if (!ReadConsoleInputW(input, &event, 1, &eventsRead) || eventsRead == 0) {
+            result = 27;
+            break;
+        }
+        if (event.EventType != KEY_EVENT || !event.Event.KeyEvent.bKeyDown) continue;
+
+        const KEY_EVENT_RECORD& key = event.Event.KeyEvent;
+        const WORD vk = key.wVirtualKeyCode;
+        const wchar_t ch = key.uChar.UnicodeChar;
+        int scan = 0;
+        switch (vk) {
+        case VK_UP: scan = 72; break;
+        case VK_DOWN: scan = 80; break;
+        case VK_LEFT: scan = 75; break;
+        case VK_RIGHT: scan = 77; break;
+        case VK_HOME: scan = 71; break;
+        case VK_END: scan = 79; break;
+        case VK_PRIOR: scan = 73; break;
+        case VK_NEXT: scan = 81; break;
+        case VK_DELETE: scan = 83; break;
+        case VK_F1: scan = 59; break;
+        case VK_F2: scan = 60; break;
+        case VK_F3: scan = 61; break;
+        case VK_F5: scan = 63; break;
+        default: break;
+        }
+        if (scan != 0) {
+            pendingExtended = scan;
+            result = 0;
+        } else if (vk == VK_RETURN) result = 13;
+        else if (vk == VK_BACK) result = 8;
+        else if (vk == VK_TAB) result = 9;
+        else if (vk == VK_ESCAPE) result = 27;
+        else if (ch != 0) result = static_cast<int>(ch);
+    }
+
+    if (haveMode) SetConsoleMode(input, previousMode);
+    return result;
+#else
+    return -1;
+#endif
+}
+
 void runTerminalUi(RuntimePaths& paths) {
 #ifdef _WIN32
     TuiState state;
@@ -675,14 +744,14 @@ void runTerminalUi(RuntimePaths& paths) {
     std::cout << "\x1b[?1049h\x1b[?25l";
     while (state.running) {
         tuiDraw(state, paths);
-        int key = _getwch();
+        int key = tuiReadKey();
 
         // Command editing owns the keyboard while active. Navigation shortcuts
         // must not steal focus or execute actions in the middle of a command.
         if (state.editingCommand) {
             if (key == 0 || key == 0xE0) {
                 if (pendingHighSurrogate != 0) pendingHighSurrogate = 0;
-                const int ext = _getwch();
+                const int ext = tuiReadKey();
                 switch (ext) {
                 case 75:
                     state.commandCursor = tuiPreviousUtf8(state.command, state.commandCursor);
@@ -751,7 +820,7 @@ void runTerminalUi(RuntimePaths& paths) {
 
         if (key == 0 || key == 0xE0) {
             if (pendingHighSurrogate != 0) pendingHighSurrogate = 0;
-            const int ext = _getwch();
+            const int ext = tuiReadKey();
             switch (ext) {
             case 72:
                 if (state.editingCommand) break;
