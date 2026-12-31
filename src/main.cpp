@@ -657,6 +657,30 @@ bool selfTest(const RuntimePaths& p) {
     std::error_code ec;fs::create_directories(testRoot,ec);if(ec){std::cerr<<"FAIL: test directory\n";return false;}
     bool ok=true;
 
+    {
+        const auto malformedConfig = testRoot / "config-malformed.toml";
+        {
+            std::ofstream out(malformedConfig, std::ios::binary);
+            out << "[ai]\nmodel = \"broken\\\"\n";
+        }
+        const auto fallback = rdlit::loadConfig(malformedConfig, testRoot);
+        if (fallback.aiModel != "rdlit-extractor:0.1.7") {
+            std::cerr << "FAIL: malformed quoted config value was accepted or model fallback is stale\n";
+            ok = false;
+        }
+
+        const auto validConfig = testRoot / "config-valid.toml";
+        {
+            std::ofstream out(validConfig, std::ios::binary);
+            out << "[ai]\nmodel = \"test\\\"model\"\n";
+        }
+        const auto parsed = rdlit::loadConfig(validConfig, testRoot);
+        if (parsed.aiModel != "test\"model") {
+            std::cerr << "FAIL: escaped quote in valid config value was not parsed\n";
+            ok = false;
+        }
+    }
+
     const auto slashDate = rdlit::findAmbiguousNumericBirthDates("Alexia nació el 04/05/2012");
     const auto dotDate = rdlit::findAmbiguousNumericBirthDates("Marta nació en 03.04.2011");
     const auto englishDate = rdlit::findAmbiguousNumericBirthDates("Birth date: 04-05-2012");
