@@ -477,8 +477,30 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         case 0: {
             const std::size_t maxRecords = std::max({state.people.size(), state.inputs.size(), state.rawFiles, std::size_t{1}});
             const auto volumeBar = [maxRecords](std::size_t count) {
-                const std::size_t cells = count == 0 ? 0 : std::max<std::size_t>(1, (count * 20) / maxRecords);
-                return std::string(std::min<std::size_t>(20, cells), '#');
+                const std::size_t filled = count == 0 ? 0 :
+                    std::min<std::size_t>(20, std::max<std::size_t>(1, (count * 20) / maxRecords));
+                std::string bar = "[";
+                for (std::size_t cell = 0; cell < 20; ++cell)
+                    bar += cell < filled ? "█" : "░";
+                return bar + "]";
+            };
+            const std::size_t finalizedInputs = static_cast<std::size_t>(std::count_if(
+                state.inputs.begin(), state.inputs.end(), [](const auto& input) {
+                    return input.processingState == "completed" ||
+                        input.processingState == "needs_review" ||
+                        input.processingState == "failed";
+                }));
+            const auto progressBar = [](std::size_t completed, std::size_t total) {
+                constexpr std::size_t barWidth = 20;
+                std::string bar = "[";
+                const std::size_t filled = total == 0 ? 0 :
+                    std::min<std::size_t>(barWidth, (completed * barWidth) / total);
+                bar.append(filled, '=');
+                if (filled < barWidth) {
+                    bar += ">";
+                    bar.append(barWidth - filled - 1, ' ');
+                }
+                return bar + "]";
             };
             lines = {
                 "RDLIT WORKSPACE  /  OPERATIONAL OVERVIEW",
@@ -496,6 +518,9 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                 "Contacts   " + volumeBar(state.people.size()),
                 "Raw inputs " + volumeBar(state.inputs.size()),
                 "Raw files  " + volumeBar(state.rawFiles),
+                "Finalized inputs " + std::to_string(finalizedInputs) + "/" +
+                    std::to_string(state.inputs.size()) + " " +
+                    (state.inputs.empty() ? "N/A" : progressBar(finalizedInputs, state.inputs.size())),
                 "",
                 "RECENT ACTIVITY"
             };
