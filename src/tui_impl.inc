@@ -399,10 +399,11 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         hasFrame = true;
     }
     std::cout << "\x1b[?25l";
-    // The supplied space illustration frames the existing RDLIT wordmark.
-    // Pair adjacent source rows to fit the established 11-line header without
-    // shrinking the dashboard or changing its responsive layout.
-    tuiBox(1, 1, width, 11);
+    // The space illustration lightly fills the area around the existing wordmark.
+    // Two subtle star fields add breathing room without turning the header into
+    // a full-screen banner or taking substantial space from the dashboard.
+    tuiBox(1, 1, width, 13);
+    tuiPut(2, 3, "  .       *          .     +        .             o       .       *", width - 6, Tone::muted);
     const std::string_view spaceArt[] = {
         R"ART('      .      . + .  '      +         * ')ART",
         R"ART('    *   o  .   .     ' o  +     + .     .    .              '       +     ')ART",
@@ -455,7 +456,7 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         for (std::size_t column = bannerOffset;
              column < bannerOffset + static_cast<std::size_t>(bannerViewWidth); ++column)
             visible += column < bannerRows[row].size() ? bannerRows[row][column] : " ";
-        tuiPut(2 + static_cast<int>(row), bannerX, visible, bannerViewWidth, Tone::muted);
+        tuiPut(3 + static_cast<int>(row), bannerX, visible, bannerViewWidth, Tone::muted);
     }
 
     const std::string_view logo[] = {
@@ -473,14 +474,15 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         logoWidth = std::max(logoWidth, tuiColumns(logo[i]));
     const int logoX = std::max(2, 1 + (width - logoWidth) / 2);
     for (std::size_t i = 0; i < sizeof(logo) / sizeof(logo[0]); ++i)
-        tuiPut(2 + static_cast<int>(i), logoX, logo[i], logoWidth, Tone::primary);
+        tuiPut(3 + static_cast<int>(i), logoX, logo[i], logoWidth, Tone::primary);
 
     const std::string headerStatus = state.notification.empty()
         ? "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE"
         : "NOTICE  /  " + state.notification;
-    tuiPut(10, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
+    tuiPut(11, 3, "      +           .         *          .       o           .             +", width - 6, Tone::muted);
+    tuiPut(12, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
 
-    const int contentY = 12;
+    const int contentY = 14;
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
     const int leftWidth = std::max(20, std::min(24, width / 6));
