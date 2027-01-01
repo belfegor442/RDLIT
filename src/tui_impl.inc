@@ -402,25 +402,38 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     // The space illustration lightly fills the area around the existing wordmark.
     // Two subtle star fields add breathing room without turning the header into
     // a full-screen banner or taking substantial space from the dashboard.
-    tuiBox(1, 1, width, 13);
-    tuiPut(2, 3, "  .       *          .     +        .             o       .       *", width - 6, Tone::muted);
+    tuiBox(1, 1, width, 19);
     const std::string_view spaceArt[] = {
-        R"ART('      .      . + .  '      +         * ')ART",
-        R"ART('    *   o  .   .     ' o  +     + .     .    .              '       +     ')ART",
-        R"ART(     o      o            +        '  '       +                         +        '          . '   .        '  .   .      )ART",
-        R"ART(       .           o  o    o   '         '      . '        +  +            o  '       .  +           '  .          +  . )ART",
-        R"ART( ' .     '  . . .                     o     .       '           + *    .        . o             . *       .   *         )ART",
-        R"ART(     * +            .   .       +              .  .    .            '     o   o      o    o .                    *  .   )ART",
-        R"ART(         +      +     +    . '        .   .               ' .  +                       *           '       ~~+          )ART",
-        R"ART(* *   '     +       '    .         '          .      ' +             +    .       .      o .    +        +             .)ART",
-        R"ART(    '           + '    '               '        ' .        .           .    o                +    '             '   +   )ART",
-        R"ART(' .   . o   .        .            |  .    |             .          o .    .   . . . +   .-.                   o         )ART",
-        R"ART(          *       .    '  .   \  -+-    --o--   .            ' +                         ) ) '  .          '            )ART",
-        R"ART(     +          '           *  \  |   '   |   *                   o   \   . + +  .    . '-´          .-.     o    '  .  )ART",
-        R"ART(*       * . +          .        *                +  o     '            \                      .  ' '  ) )      +       +)ART",
-        R"ART(    .          '           +            . '             '   +~~    .    *          .-.      .        '-´  o      o  .   )ART",
-        R"ART(+ .     .    .    +~~         . *   '           +     .         '          '  ' . (   )  +     .  +                     )ART",
-        R"ART(           '   '       +  .       '    .      '   . '      .      ' .  '           `-'     .           + .     '   . . .)ART"
+        R"ARTX('      .      . + .  '      +         * '    *   o  .   .     ' o  +     + .     .    .              '       +     ')ARTX",
+        R"ARTX(     o      o            +        '  '       +                         +        '          . '   .        '  .   .)ARTX",
+        R"ARTX(       .           o  o    o   '         '      . '        +  +            o  '       .  +           '  .          +  .)ARTX",
+        R"ARTX( ' .     '  . . .                     o     .       '           + *    .        . o             . *       .   *)ARTX",
+        R"ARTX(     * +            .   .       +              .  .    .            '     o   o      o    o .                    *  .)ARTX",
+        R"ARTX(         +      +     +    . '        .   .               ' .  +                       *           '       ~~+)ARTX",
+        R"ARTX(* *   '     +       '    .         '          .      ' +             +    .       .      o .    +        +             .)ARTX",
+        R"ARTX(    '           + '    '               '        ' .        .           .    o                +    '             '   +)ARTX",
+        R"ARTX(' .   . o   .        .            |  .    |             .          o .    .   . . . +   .-.                   o)ARTX",
+        R"ARTX(          *       .    '  .   \  -+-    --o--   .            ' +                         ) ) '  .          ')ARTX",
+        R"ARTX(     +          '           *  \  |   '   |   *                   o   \   . + +  .    . '-´          .-.     o    '  .)ARTX",
+        R"ARTX(*       * . +          .        *                +  o     '            \                      .  ' '  ) )      +       +)ARTX",
+        R"ARTX(    .          '           +            . '             '   +~~    .    *          .-.      .        '-´  o      o  .)ARTX",
+        R"ARTX(+ .     .    .    +~~         . *   '           +     .         '          '  ' . (   )  +     .  +)ARTX",
+        R"ARTX(           '   '       +  .       '    .      '   . '      .      ' .  '           `-'     .           + .     '   . .)ARTX",
+        R"ARTX(.. . .           o  .          .   . .  +    o   *  '  +   '             .   o        o  o   .  ' * . *       .   .    ')ARTX",
+        R"ARTX(        . .           o  .                    +         .     '  .    .       ':.         *               ')ARTX",
+        R"ARTX(    . o      o  o o .         .:'      .-.          '      .        *   ' . .   '::._   .    * +    .            o +  ')ARTX",
+        R"ARTX( '                        _.::'   \   (   )   ' . .    '         .                '._)           .      .  .  +)ARTX",
+        R"ARTX(          +              (_.'      \   `-'  '       '    + . '         o .               . ':.     .             .  o)ARTX",
+        R"ARTX(' *  . +    .  ' '    '             *          .  .             .-.        '  +    * + *     '::._   .    .  o         .)ARTX",
+        R"ARTX(         +          o    '  '              '        .   '        ) )  .                  *     '._)    .         /)ARTX",
+        R"ARTX(    '      .                  o +       o        .    '     + . '-´     +    +   '  .                     o     /  .   o)ARTX",
+        R"ARTX(      * .    .  .  '  '     *        o       + '          o                +             '        '          ' *     ')ARTX",
+        R"ARTX( '                                        .        *    .    +  .        +      .    + .    .  o     .-.  .       +)ARTX",
+        R"ARTX(    o o   +  '      '    '  * '               .            .       . *      * .    '              . ( (              \)ARTX",
+        R"ARTX( .              |                 '  ':.              .:'              '                  |   .      `-' .  *   +     \)ARTX",
+        R"ARTX(       . . '  --o--        o   *       '::._      _.::'   o '  '     +        .  + * .  --o--    *            '   .    *)ARTX",
+        R"ARTX(   ' '          |    . o                 '._) +  (_.'                    .  +             |           +   .)ARTX",
+        R"ARTX(       . o + .     .     +     +~~   '                   o       +  .          o    .  .     .   o *    *   o  o  . . o)ARTX"
     };
     const auto splitArtCells = [](std::string_view line) {
         std::vector<std::string> cells;
@@ -431,32 +444,37 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         }
         return cells;
     };
-    std::vector<std::vector<std::string>> bannerRows;
-    for (std::size_t row = 0; row < sizeof(spaceArt) / sizeof(spaceArt[0]); row += 2) {
-        const auto upper = splitArtCells(spaceArt[row]);
-        const auto lower = row + 1 < sizeof(spaceArt) / sizeof(spaceArt[0])
-            ? splitArtCells(spaceArt[row + 1]) : std::vector<std::string>{};
-        std::vector<std::string> merged(std::max(upper.size(), lower.size()), " ");
-        for (std::size_t column = 0; column < merged.size(); ++column) {
-            if (column < upper.size() && upper[column] != " ")
-                merged[column] = upper[column];
-            else if (column < lower.size() && lower[column] != " ")
-                merged[column] = lower[column];
+    constexpr int bannerHeight = 16;
+    constexpr int firstArtRow = 7;
+    const int bannerViewWidth = width - 4;
+    std::size_t sourceWidth = 0;
+    for (const auto line : spaceArt)
+        sourceWidth = std::max(sourceWidth, splitArtCells(line).size());
+    const std::size_t sourceOffset = sourceWidth > static_cast<std::size_t>(bannerViewWidth)
+        ? (sourceWidth - static_cast<std::size_t>(bannerViewWidth)) / 2 : 0;
+    const std::size_t sourceVisibleWidth = std::min(sourceWidth, static_cast<std::size_t>(bannerViewWidth));
+    const std::size_t sourceX = sourceWidth < static_cast<std::size_t>(bannerViewWidth)
+        ? (static_cast<std::size_t>(bannerViewWidth) - sourceWidth) / 2 : 0;
+    for (int row = 0; row < bannerHeight; ++row) {
+        std::vector<std::string> cells(static_cast<std::size_t>(bannerViewWidth), " ");
+        // Sparse background stars continue to both edges of the header.
+        for (int column = 0; column < bannerViewWidth; ++column) {
+            const unsigned seed = static_cast<unsigned>((column + 11) * 37 + (row + 3) * 19);
+            if (seed % 47u == 0u) cells[static_cast<std::size_t>(column)] = ".";
+            else if (seed % 71u == 0u) cells[static_cast<std::size_t>(column)] = "+";
+            else if (seed % 97u == 0u) cells[static_cast<std::size_t>(column)] = "*";
         }
-        bannerRows.push_back(merged);
-    }
-    std::size_t bannerWidth = 0;
-    for (const auto& row : bannerRows)
-        bannerWidth = std::max(bannerWidth, row.size());
-    const int bannerViewWidth = std::min(width - 4, static_cast<int>(bannerWidth));
-    const std::size_t bannerOffset = (bannerWidth - static_cast<std::size_t>(bannerViewWidth)) / 2;
-    const int bannerX = 2 + (width - 4 - bannerViewWidth) / 2;
-    for (std::size_t row = 0; row < bannerRows.size(); ++row) {
-        std::string visible;
-        for (std::size_t column = bannerOffset;
-             column < bannerOffset + static_cast<std::size_t>(bannerViewWidth); ++column)
-            visible += column < bannerRows[row].size() ? bannerRows[row][column] : " ";
-        tuiPut(3 + static_cast<int>(row), bannerX, visible, bannerViewWidth, Tone::muted);
+        const auto artCells = splitArtCells(spaceArt[static_cast<std::size_t>(firstArtRow + row)]);
+        const std::size_t copyWidth = std::min(sourceVisibleWidth,
+            artCells.size() > sourceOffset ? artCells.size() - sourceOffset : 0);
+        for (std::size_t column = 0; column < copyWidth; ++column) {
+            const auto& cell = artCells[sourceOffset + column];
+            if (cell != " ")
+                cells[sourceX + column] = cell;
+        }
+        std::string skyLine;
+        for (const auto& cell : cells) skyLine += cell;
+        tuiPut(2 + row, 2, skyLine, bannerViewWidth, Tone::muted);
     }
 
     const std::string_view logo[] = {
@@ -474,15 +492,14 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         logoWidth = std::max(logoWidth, tuiColumns(logo[i]));
     const int logoX = std::max(2, 1 + (width - logoWidth) / 2);
     for (std::size_t i = 0; i < sizeof(logo) / sizeof(logo[0]); ++i)
-        tuiPut(3 + static_cast<int>(i), logoX, logo[i], logoWidth, Tone::primary);
+        tuiPut(6 + static_cast<int>(i), logoX, logo[i], logoWidth, Tone::primary);
 
     const std::string headerStatus = state.notification.empty()
         ? "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE"
         : "NOTICE  /  " + state.notification;
-    tuiPut(11, 3, "      +           .         *          .       o           .             +", width - 6, Tone::muted);
-    tuiPut(12, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
+    tuiPut(18, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
 
-    const int contentY = 14;
+    const int contentY = 20;
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
     const int leftWidth = std::max(20, std::min(24, width / 6));
