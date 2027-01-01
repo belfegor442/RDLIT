@@ -399,8 +399,65 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         hasFrame = true;
     }
     std::cout << "\x1b[?25l";
-    // The supplied RDLIT ASCII wordmark replaces the former one-line title.
+    // The supplied space illustration frames the existing RDLIT wordmark.
+    // Pair adjacent source rows to fit the established 11-line header without
+    // shrinking the dashboard or changing its responsive layout.
     tuiBox(1, 1, width, 11);
+    const std::string_view spaceArt[] = {
+        R"ART('      .      . + .  '      +         * ')ART",
+        R"ART('    *   o  .   .     ' o  +     + .     .    .              '       +     ')ART",
+        R"ART(     o      o            +        '  '       +                         +        '          . '   .        '  .   .      )ART",
+        R"ART(       .           o  o    o   '         '      . '        +  +            o  '       .  +           '  .          +  . )ART",
+        R"ART( ' .     '  . . .                     o     .       '           + *    .        . o             . *       .   *         )ART",
+        R"ART(     * +            .   .       +              .  .    .            '     o   o      o    o .                    *  .   )ART",
+        R"ART(         +      +     +    . '        .   .               ' .  +                       *           '       ~~+          )ART",
+        R"ART(* *   '     +       '    .         '          .      ' +             +    .       .      o .    +        +             .)ART",
+        R"ART(    '           + '    '               '        ' .        .           .    o                +    '             '   +   )ART",
+        R"ART(' .   . o   .        .            |  .    |             .          o .    .   . . . +   .-.                   o         )ART",
+        R"ART(          *       .    '  .   \  -+-    --o--   .            ' +                         ) ) '  .          '            )ART",
+        R"ART(     +          '           *  \  |   '   |   *                   o   \   . + +  .    . '-´          .-.     o    '  .  )ART",
+        R"ART(*       * . +          .        *                +  o     '            \                      .  ' '  ) )      +       +)ART",
+        R"ART(    .          '           +            . '             '   +~~    .    *          .-.      .        '-´  o      o  .   )ART",
+        R"ART(+ .     .    .    +~~         . *   '           +     .         '          '  ' . (   )  +     .  +                     )ART",
+        R"ART(           '   '       +  .       '    .      '   . '      .      ' .  '           `-'     .           + .     '   . . .)ART"
+    };
+    const auto splitArtCells = [](std::string_view line) {
+        std::vector<std::string> cells;
+        for (std::size_t pos = 0; pos < line.size();) {
+            const std::size_t next = tuiNextUtf8(line, pos);
+            cells.emplace_back(line.substr(pos, next - pos));
+            pos = next;
+        }
+        return cells;
+    };
+    std::vector<std::vector<std::string>> bannerRows;
+    for (std::size_t row = 0; row < sizeof(spaceArt) / sizeof(spaceArt[0]); row += 2) {
+        const auto upper = splitArtCells(spaceArt[row]);
+        const auto lower = row + 1 < sizeof(spaceArt) / sizeof(spaceArt[0])
+            ? splitArtCells(spaceArt[row + 1]) : std::vector<std::string>{};
+        std::vector<std::string> merged(std::max(upper.size(), lower.size()), " ");
+        for (std::size_t column = 0; column < merged.size(); ++column) {
+            if (column < upper.size() && upper[column] != " ")
+                merged[column] = upper[column];
+            else if (column < lower.size() && lower[column] != " ")
+                merged[column] = lower[column];
+        }
+        bannerRows.push_back(merged);
+    }
+    std::size_t bannerWidth = 0;
+    for (const auto& row : bannerRows)
+        bannerWidth = std::max(bannerWidth, row.size());
+    const int bannerViewWidth = std::min(width - 4, static_cast<int>(bannerWidth));
+    const std::size_t bannerOffset = (bannerWidth - static_cast<std::size_t>(bannerViewWidth)) / 2;
+    const int bannerX = 2 + (width - 4 - bannerViewWidth) / 2;
+    for (std::size_t row = 0; row < bannerRows.size(); ++row) {
+        std::string visible;
+        for (std::size_t column = bannerOffset;
+             column < bannerOffset + static_cast<std::size_t>(bannerViewWidth); ++column)
+            visible += column < bannerRows[row].size() ? bannerRows[row][column] : " ";
+        tuiPut(2 + static_cast<int>(row), bannerX, visible, bannerViewWidth, Tone::muted);
+    }
+
     const std::string_view logo[] = {
         " /$$$$$$$  /$$$$$$$  /$$       /$$$$$$ /$$$$$$$$",
         "| $$__  $$| $$__  $$| $$      |_  $$_/|__  $$__/",
