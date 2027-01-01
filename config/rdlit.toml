@@ -14,6 +14,7 @@ create_if_missing = true
 [ai]
 backend = "ollama"
 model = "rdlit-extractor:0.1.7"
+assistant_model = "qwen3:4b-instruct-2507-q4_K_M"
 context_size = 4096
 gpu_layers = 0
 enabled = true
