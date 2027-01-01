@@ -10,6 +10,7 @@ struct AppConfig {
     bool createStorageIfMissing = true;
     std::string aiBackend = "disabled";
     std::string aiModel = "rdlit-extractor:0.1.7";
+    std::string assistantModel = "qwen3:4b-instruct-2507-q4_K_M";
     bool aiEnabled = false;
 };
 
