@@ -399,25 +399,10 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         hasFrame = true;
     }
     std::cout << "\x1b[?25l";
-    // Full-width starfield backdrop using the supplied 15-row sky, repeated to allow a clean vertical crop.
-    tuiBox(1, 1, width, 19);
-    const std::string_view spaceArt[] = {
-        R"ARTX( . . .           o  .          .   . .  +    o   *  '  +   '             .   o        o  o   .  ' * . *       .   .    ')ARTX",
-        R"ARTX(        . .           o  .                    +         .     '  .    .       ':.         *               ')ARTX",
-        R"ARTX(    . o      o  o o .         .:'      .-.          '      .        *   ' . .   '::._   .    * +    .            o +  ')ARTX",
-        R"ARTX( '                        _.::'   \   (   )   ' . .    '         .                '._)           .      .  .  +)ARTX",
-        R"ARTX(          +              (_.'      \   `-'  '       '    + . '         o .               . ':.     .             .  o)ARTX",
-        R"ARTX(' *  . +    .  ' '    '             *          .  .             .-.        '  +    * + *     '::._   .    .  o         .)ARTX",
-        R"ARTX(         +          o    '  '              '        .   '        ) )  .                  *     '._)    .         /)ARTX",
-        R"ARTX(    '      .                  o +       o        .    '     + . '-´     +    +   '  .                     o     /  .   o)ARTX",
-        R"ARTX(      * .    .  .  '  '     *        o       + '          o                +             '        '          ' *     ')ARTX",
-        R"ARTX( '                                        .        *    .    +  .        +      .    + .    .  o     .-.  .       +)ARTX",
-        R"ARTX(    o o   +  '      '    '  * '               .            .       . *      * .    '              . ( (              \)ARTX",
-        R"ARTX( .              |                 '  ':.              .:'              '                  |   .      `-' .  *   +     \)ARTX",
-        R"ARTX(       . . '  --o--        o   *       '::._      _.::'   o '  '     +        .  + * .  --o--    *            '   .    *)ARTX",
-        R"ARTX(   ' '          |    . o                 '._) +  (_.'                    .  +             |           +   .             )ARTX",
-        R"ARTX(       . o + .     .     +     +~~   '                   o       +  .          o    .  .     .   o *    *   o  o  . . o)ARTX"
-    };
+    // Full-width starfield backdrop using the complete 30-row illustration.
+    const int bannerHeight = std::min(30, std::max(10, height - 19));
+    const int headerHeight = bannerHeight + 4;
+    tuiBox(1, 1, width, headerHeight);
     const auto splitArtCells = [](std::string_view line) {
         std::vector<std::string> cells;
         for (std::size_t pos = 0; pos < line.size();) {
@@ -427,9 +412,8 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         }
         return cells;
     };
-    constexpr int bannerHeight = 15;
-    constexpr int firstArtRow = 0;
     const int bannerViewWidth = width - 4;
+    const int firstArtRow = (static_cast<int>(sizeof(spaceArt) / sizeof(spaceArt[0])) - bannerHeight) / 2;
     std::size_t sourceWidth = 0;
     for (const auto line : spaceArt)
         sourceWidth = std::max(sourceWidth, splitArtCells(line).size());
@@ -440,7 +424,7 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         ? (static_cast<std::size_t>(bannerViewWidth) - sourceWidth) / 2 : 0;
     for (int row = 0; row < bannerHeight; ++row) {
         std::vector<std::string> cells(static_cast<std::size_t>(bannerViewWidth), " ");
-        // Sparse background stars continue to both edges of the header.
+        // Fill only the unused side margins so the sky reaches both frame edges.
         for (int column = 0; column < bannerViewWidth; ++column) {
             const unsigned seed = static_cast<unsigned>((column + 11) * 37 + (row + 3) * 19);
             if (seed % 47u == 0u) cells[static_cast<std::size_t>(column)] = ".";
@@ -474,15 +458,16 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     for (std::size_t i = 0; i < sizeof(logo) / sizeof(logo[0]); ++i)
         logoWidth = std::max(logoWidth, tuiColumns(logo[i]));
     const int logoX = std::max(2, 1 + (width - logoWidth) / 2);
+    const int logoY = 2 + (bannerHeight - static_cast<int>(sizeof(logo) / sizeof(logo[0]))) / 2;
     for (std::size_t i = 0; i < sizeof(logo) / sizeof(logo[0]); ++i)
-        tuiPut(6 + static_cast<int>(i), logoX, logo[i], logoWidth, Tone::primary);
+        tuiPut(logoY + static_cast<int>(i), logoX, logo[i], logoWidth, Tone::primary);
 
     const std::string headerStatus = state.notification.empty()
         ? "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE"
         : "NOTICE  /  " + state.notification;
-    tuiPut(18, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
+    tuiPut(headerHeight - 1, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
 
-    const int contentY = 20;
+    const int contentY = headerHeight + 1;
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
     const int leftWidth = std::max(20, std::min(24, width / 6));
