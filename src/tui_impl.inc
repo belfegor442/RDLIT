@@ -446,32 +446,24 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     constexpr int bannerHeight = 15;
     const int bannerViewWidth = width - 4;
     for (int row = 0; row < bannerHeight; ++row) {
-        auto cells = splitArtCells(spaceArt[static_cast<std::size_t>(row)]);
-        cells.emplace_back("   ");
+        auto pattern = splitArtCells(spaceArt[static_cast<std::size_t>(row)]);
+        pattern.emplace_back("   ");
         const auto rightCells = splitArtCells(spaceArt[static_cast<std::size_t>(row + bannerHeight)]);
-        cells.insert(cells.end(), rightCells.begin(), rightCells.end());
+        pattern.insert(pattern.end(), rightCells.begin(), rightCells.end());
 
-        // The illustration grows horizontally. Crop only the overflow at the
-        // left/right edges; never stack its two halves or increase header height.
-        std::vector<std::string> visible(static_cast<std::size_t>(bannerViewWidth), " ");
-        if (cells.size() > visible.size()) {
-            const std::size_t offset = (cells.size() - visible.size()) / 2;
-            std::copy_n(cells.begin() + static_cast<std::ptrdiff_t>(offset),
-                        visible.size(), visible.begin());
-        } else {
-            const std::size_t offset = (visible.size() - cells.size()) / 2;
-            std::copy(cells.begin(), cells.end(), visible.begin() + static_cast<std::ptrdiff_t>(offset));
-            // Sparse edge stars keep the sky continuous if a wider console is used.
-            for (std::size_t column = 0; column < visible.size(); ++column) {
-                if (visible[column] != " ") continue;
-                const unsigned seed = static_cast<unsigned>((column + 11) * 37 + (row + 3) * 19);
-                if (seed % 47u == 0u) visible[column] = ".";
-                else if (seed % 71u == 0u) visible[column] = "+";
-                else if (seed % 97u == 0u) visible[column] = "*";
-            }
+        // Tile the supplied sky horizontally until every console column is covered.
+        // The header remains 15 rows high; only horizontal overflow is cropped.
+        std::vector<std::string> repeated;
+        repeated.reserve(static_cast<std::size_t>(bannerViewWidth) + pattern.size());
+        while (repeated.size() < static_cast<std::size_t>(bannerViewWidth) + pattern.size()) {
+            repeated.insert(repeated.end(), pattern.begin(), pattern.end());
+            repeated.insert(repeated.end(), 4, " ");
         }
+        const std::size_t offset = (repeated.size() - static_cast<std::size_t>(bannerViewWidth)) / 2;
         std::string skyLine;
-        for (const auto& cell : visible) skyLine += cell;
+        for (std::size_t column = offset;
+             column < offset + static_cast<std::size_t>(bannerViewWidth); ++column)
+            skyLine += repeated[column];
         tuiPut(2 + row, 2, skyLine, bannerViewWidth, Tone::muted);
     }
 
