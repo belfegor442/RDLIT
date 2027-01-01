@@ -289,13 +289,15 @@ void tuiPut(int row, int column, std::string_view value, int width, Tone tone = 
 
 void tuiBox(int x, int y, int width, int height, std::string_view title = {}) {
     if (width < 3 || height < 2) return;
-    const std::string horizontal(static_cast<std::size_t>(width - 2), '-');
-    tuiPut(y, x, "+" + horizontal + "+", width, Tone::muted);
+    std::string horizontal;
+    horizontal.reserve(static_cast<std::size_t>(width - 2) * 3);
+    for (int column = 0; column < width - 2; ++column) horizontal += "═";
+    tuiPut(y, x, "╔" + horizontal + "╗", width, Tone::muted);
     for (int row = 1; row < height - 1; ++row) {
-        tuiPut(y + row, x, "|", 1, Tone::muted);
-        tuiPut(y + row, x + width - 1, "|", 1, Tone::muted);
+        tuiPut(y + row, x, "║", 1, Tone::muted);
+        tuiPut(y + row, x + width - 1, "║", 1, Tone::muted);
     }
-    tuiPut(y + height - 1, x, "+" + horizontal + "+", width, Tone::muted);
+    tuiPut(y + height - 1, x, "╚" + horizontal + "╝", width, Tone::muted);
     if (!title.empty() && width > 8) {
         const std::string caption = " " + std::string(title) + " ";
         tuiPut(y, x + 2, caption, std::min(static_cast<int>(caption.size()), width - 4), Tone::primary);
