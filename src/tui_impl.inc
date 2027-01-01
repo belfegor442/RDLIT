@@ -475,7 +475,8 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     } else {
         switch (state.section) {
         case 0: {
-            const std::size_t maxRecords = std::max({state.people.size(), state.inputs.size(), state.rawFiles, std::size_t{1}});
+            const std::size_t maxRecords = std::max({
+                state.people.size(), state.inputs.size(), state.rawFiles, std::size_t{1}});
             const auto volumeBar = [maxRecords](std::size_t count) {
                 const std::size_t filled = count == 0 ? 0 :
                     std::min<std::size_t>(20, std::max<std::size_t>(1, (count * 20) / maxRecords));
@@ -484,17 +485,11 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                     bar += cell < filled ? "█" : "░";
                 return bar + "]";
             };
-            const std::size_t finalizedInputs = static_cast<std::size_t>(std::count_if(
-                state.inputs.begin(), state.inputs.end(), [](const auto& input) {
-                    return input.processingState == "completed" ||
-                        input.processingState == "needs_review" ||
-                        input.processingState == "failed";
-                }));
-            const auto progressBar = [](std::size_t completed, std::size_t total) {
+            const auto progressBar = [](std::size_t value, std::size_t total) {
                 constexpr std::size_t barWidth = 20;
-                std::string bar = "[";
                 const std::size_t filled = total == 0 ? 0 :
-                    std::min<std::size_t>(barWidth, (completed * barWidth) / total);
+                    std::min<std::size_t>(barWidth, (value * barWidth) / total);
+                std::string bar = "[";
                 bar.append(filled, '=');
                 if (filled < barWidth) {
                     bar += ">";
@@ -502,32 +497,87 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                 }
                 return bar + "]";
             };
-            lines = {
-                "RDLIT WORKSPACE  /  OPERATIONAL OVERVIEW",
-                "Local-first records, source material and review workspace.",
-                "",
-                "+---------------- WORKSPACE INVENTORY ----------------+",
-                "  CONTACTS       " + std::to_string(state.people.size()),
-                "  RAW INPUTS     " + std::to_string(state.inputs.size()),
-                "  RAW DATA FILES " + std::to_string(state.rawFiles),
-                "  STORAGE        " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"),
-                "  LOCAL MODEL    " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"),
-                "+-----------------------------------------------------+",
-                "",
-                "RECORD VOLUME  [relative counts]",
-                "Contacts   " + volumeBar(state.people.size()),
-                "Raw inputs " + volumeBar(state.inputs.size()),
-                "Raw files  " + volumeBar(state.rawFiles),
-                "Finalized inputs " + std::to_string(finalizedInputs) + "/" +
-                    std::to_string(state.inputs.size()) + " " +
-                    (state.inputs.empty() ? "N/A" : progressBar(finalizedInputs, state.inputs.size())),
-                "",
-                "RECENT ACTIVITY"
+            const auto stateCount = [&state](std::string_view wanted) {
+                return static_cast<std::size_t>(std::count_if(
+                    state.inputs.begin(), state.inputs.end(),
+                    [wanted](const auto& input) { return input.processingState == wanted; }));
             };
-            if (state.recentActivity.empty()) lines.push_back("  No commands executed in this session.");
-            else for (const auto& activity : state.recentActivity) lines.push_back("  " + activity);
+            const std::size_t pending = stateCount("pending");
+            const std::size_t processing = stateCount("processing");
+            const std::size_t completed = stateCount("completed");
+            const std::size_t review = stateCount("needs_review");
+            const std::size_t failed = stateCount("failed");
+            const std::size_t totalInputs = state.inputs.size();
+            const auto stateBar = [&progressBar, totalInputs](std::size_t count) {
+                return totalInputs == 0 ? std::string("[N/A]") : progressBar(count, totalInputs);
+            };
+
+            std::vector<const rdlit::PersonRecord*> updatedPeople;
+            updatedPeople.reserve(state.people.size());
+            for (const auto& person : state.people) updatedPeople.push_back(&person);
+            std::sort(updatedPeople.begin(), updatedPeople.end(),
+                [](const auto* left, const auto* right) {
+                    return left->updatedUtc > right->updatedUtc;
+                });
+
+            lines = {
+                "RDLIT WORKSPACE  /  OPERATIONAL DASHBOARD",
+                "LIVE VIEW OF LOCAL RECORDS, INTAKE AND REVIEW",
+                "",
+                "WORKSPACE INVENTORY",
+                "CONTACTS  " + std::to_string(state.people.size()) + "  " + volumeBar(state.people.size()),
+                "RAW INPUTS " + std::to_string(totalInputs) + "  " + volumeBar(totalInputs),
+                "RAW FILES  " + std::to_string(state.rawFiles) + "  " + volumeBar(state.rawFiles),
+                "STORAGE    " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE") +
+                    "   MODEL  " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"),
+                "",
+                "INTAKE PIPELINE  /  " + std::to_string(totalInputs) + " TOTAL",
+                "PENDING      " + std::to_string(pending) + "  " + stateBar(pending),
+                "PROCESSING   " + std::to_string(processing) + "  " + stateBar(processing),
+                "COMPLETED    " + std::to_string(completed) + "  " + stateBar(completed),
+                "NEEDS REVIEW " + std::to_string(review) + "  " + stateBar(review),
+                "FAILED       " + std::to_string(failed) + "  " + stateBar(failed),
+                "",
+                "LATEST RAW INPUTS  /  NEWEST FIRST",
+                "ID               STATE          SIZE"
+            };
+            if (state.inputs.empty()) {
+                lines.push_back("No captured inputs yet. Use F3 or :capture.");
+            } else {
+                const std::size_t count = std::min<std::size_t>(4, state.inputs.size());
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto& input = state.inputs[i];
+                    lines.push_back(" " + tuiFit(input.id, 16) + " " +
+                        tuiFit(input.processingState, 13) + " " +
+                        std::to_string(input.originalBytes) + " B");
+                }
+            }
+
             lines.push_back("");
-            lines.push_back("EXPLORER  |  Contacts and Raw Inputs are available as tables.");
+            lines.push_back("RECENTLY UPDATED CONTACTS");
+            if (updatedPeople.empty()) {
+                lines.push_back("No contact profiles yet. Use :person create.");
+            } else {
+                const std::size_t count = std::min<std::size_t>(3, updatedPeople.size());
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto& person = *updatedPeople[i];
+                    lines.push_back(" " + tuiFit(person.name, 28) + " " +
+                        (person.updatedUtc.empty() ? "NO UPDATE DATE" : person.updatedUtc));
+                }
+            }
+
+            lines.push_back("");
+            lines.push_back("SESSION ACTIVITY");
+            if (state.recentActivity.empty()) {
+                lines.push_back("No commands executed in this session.");
+            } else {
+                const std::size_t count = std::min<std::size_t>(4, state.recentActivity.size());
+                for (std::size_t i = 0; i < count; ++i)
+                    lines.push_back(" " + state.recentActivity[i]);
+            }
+            if (!state.metricsError.empty())
+                lines.push_back("DATA WARNING  /  " + state.metricsError);
+            lines.push_back("F5 refreshes this dashboard. PgUp / PgDn scrolls its contents.");
             break;
         }
         case 1: {
@@ -632,7 +682,8 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     int row = contentY + 2;
     const int lastRow = contentY + contentHeight - 2;
     const std::size_t availableRows = static_cast<std::size_t>(std::max(0, lastRow - row));
-    if (!state.result.empty()) {
+    const bool scrollableView = !state.result.empty() || state.section == 0;
+    if (scrollableView) {
         const std::size_t viewportRows = displayLines.size() > availableRows && availableRows > 1
             ? availableRows - 1 : availableRows;
         const std::size_t maxScroll = displayLines.size() > viewportRows
@@ -648,10 +699,12 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             tuiPut(row++, centerX + 2, line, textWidth, tone);
         }
         if (displayLines.size() > availableRows && availableRows > 0) {
-            const std::string hint = "Lines " + std::to_string(state.resultScroll + 1) + "-" +
+            const std::string hint = state.result.empty()
+                ? "Dashboard lines " : "Lines ";
+            const std::string scrollHint = hint + std::to_string(state.resultScroll + 1) + "-" +
                 std::to_string(end) + " of " + std::to_string(displayLines.size()) +
                 "  |  PgUp/PgDn scroll";
-            tuiPut(lastRow - 1, centerX + 2, hint, textWidth, Tone::muted);
+            tuiPut(lastRow - 1, centerX + 2, scrollHint, textWidth, Tone::muted);
         }
     } else {
         for (const auto& line : displayLines) {
