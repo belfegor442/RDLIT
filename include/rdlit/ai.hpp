@@ -57,11 +57,11 @@ AiExtractionResult extractFactsWithLocalModel(
     const std::string& originalText,
     const std::string& modelName);
 
-AiChatResult askLocalModel(
+AiChatResult generateInterviewQuestion(
     const std::string& modelName,
-    const std::string& workspaceContext,
+    const std::string& interviewContext,
     const std::vector<AiChatTurn>& history,
-    const std::string& userMessage);
+    const std::string& interviewInstruction);
 
 AiApplyResult applyVerifiedFacts(
     const std::filesystem::path& personsRoot,
