@@ -451,12 +451,20 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         const auto rightCells = splitArtCells(spaceArt[static_cast<std::size_t>(row + bannerHeight)]);
         pattern.insert(pattern.end(), rightCells.begin(), rightCells.end());
 
-        // Tile the supplied sky horizontally until every console column is covered.
-        // The header remains 15 rows high; only horizontal overflow is cropped.
+        // Stretch the supplied starfield horizontally: each original character
+        // occupies two console columns, without increasing the header height.
+        std::vector<std::string> widePattern;
+        widePattern.reserve(pattern.size() * 2);
+        for (const auto& cell : pattern) {
+            widePattern.push_back(cell);
+            widePattern.push_back(cell);
+        }
+
+        // Repeat the widened pattern to cover the full console width.
         std::vector<std::string> repeated;
-        repeated.reserve(static_cast<std::size_t>(bannerViewWidth) + pattern.size());
-        while (repeated.size() < static_cast<std::size_t>(bannerViewWidth) + pattern.size()) {
-            repeated.insert(repeated.end(), pattern.begin(), pattern.end());
+        repeated.reserve(static_cast<std::size_t>(bannerViewWidth) + widePattern.size());
+        while (repeated.size() < static_cast<std::size_t>(bannerViewWidth) + widePattern.size()) {
+            repeated.insert(repeated.end(), widePattern.begin(), widePattern.end());
             repeated.insert(repeated.end(), 4, " ");
         }
         const std::size_t offset = (repeated.size() - static_cast<std::size_t>(bannerViewWidth)) / 2;
