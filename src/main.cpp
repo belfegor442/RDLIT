@@ -161,7 +161,7 @@ void printHelp() {
       <<"  :storage                      Show storage location\n  :storage set <path>           Change storage location\n"
       <<"  :scan                         Inventory Raw Data files\n"
       <<"  :model                        Local AI configuration\n"
-      <<"  :ask <question>               Ask the local RDLIT assistant\n"
+
       <<"  :delivery <ve> <va> <vr> <de> <da> <dr>  Print edit summary\n"
       <<"  :review list                  List AI items requiring review\n"
       <<"  :review show <INPUT-ID>       Inspect reasons and verify source evidence\n"
@@ -225,83 +225,44 @@ void showModel(const RuntimePaths& p) {
       <<"\n  Enabled      : "<<(p.aiEnabled?"yes":"no")
       <<"\n  Remote API   : disabled"
       <<"\n  Network      : disabled by design"
-      <<"\n\nExtraction and conversation use separate local models and prompts. Workspace questions are read-only; raw text is saved before extraction.\n\n";
+      <<"\n\nExtraction and interviewing use separate local prompts. Interview answers stay temporary until :finish, then enter the existing raw-input and evidence-validation pipeline.\n\n";
 }
-std::string buildRdlitWorkspaceContext(const RuntimePaths& p) {
-    constexpr std::size_t contextLimit = 16000;
-    std::string context;
-    context.reserve(contextLimit);
-    const auto append = [&](const std::string& value) {
-        if (context.size() >= contextLimit) return;
-        const std::size_t remaining = contextLimit - context.size();
-        context.append(value, 0, std::min(value.size(), remaining));
-    };
-
-    append("WORKSPACE SUMMARY\n");
-    append("Storage: " + std::string(p.storageState.ok ? "READY" : "UNAVAILABLE") + "\n");
-    if (!p.storageState.ok) append("Storage detail: " + p.storageState.message + "\n");
-
-    std::string peopleError;
-    auto people = rdlit::listPeople(p.storage.persons, peopleError);
-    std::stable_sort(people.begin(), people.end(),
-        [](const auto& left, const auto& right) {
-            return left.updatedUtc > right.updatedUtc;
-        });
-    append("Contact count: " + std::to_string(people.size()) + "\n");
-    append("CONTACT PROFILES (up to 24 most recently updated)\n");
-    std::size_t peopleIncluded = 0;
-    for (const auto& person : people) {
-        if (peopleIncluded >= 24 || context.size() >= 9000) break;
-        std::string block = "[Contact: " + person.id + "]\n"
-            "Name: " + person.name + "\n"
-            "Email: " + person.email + "\n"
-            "Notes: " + person.notes + "\n"
-            "Updated UTC: " + person.updatedUtc + "\n";
-        const fs::path directory = rdlit::personDirectoryPath(p.storage.persons, person.id);
-        std::ifstream dossier(directory / "dossier.txt", std::ios::binary);
-        if (dossier) {
-            std::string content((std::istreambuf_iterator<char>(dossier)),
-                std::istreambuf_iterator<char>());
-            if (dossier.bad()) content.clear();
-            if (content.size() > 600) content.resize(600);
-            if (!content.empty()) block += "Dossier:\n" + content + "\n";
-        }
-        block += "\n";
-        append(block);
-        ++peopleIncluded;
+std::string buildRdlitInterviewContext(
+    const RuntimePaths& p,
+    const std::string& personName,
+    const std::string& personId) {
+    std::ostringstream context;
+    context << "CONTACT INTERVIEW CONTEXT (read-only reference data)\n"
+            << "Subject name: " << personName << "\n";
+    if (personId.empty()) {
+        context << "This is a new contact. No existing dossier is available yet.\n";
+        return context.str();
     }
-    if (!peopleError.empty()) append("Contact data warning: " + peopleError + "\n");
 
-    std::string inputError;
-    const auto inputs = rdlit::listRawInputs(p.storage.rawInbox, inputError);
-    append("Raw input count: " + std::to_string(inputs.size()) + "\n");
-    append("LATEST RAW INPUTS (up to 8; integrity checked before inclusion)\n");
-    std::size_t inputsIncluded = 0;
-    for (const auto& record : inputs) {
-        if (inputsIncluded >= 8 || context.size() >= contextLimit) break;
-        const auto verified = rdlit::readRawInput(p.storage.rawInbox, record.id);
-        if (!verified.ok) {
-            append("[Raw input: " + record.id + "] NOT INCLUDED: " + verified.message + "\n");
-            continue;
-        }
-        std::string original = verified.originalText;
-        std::string userContext = verified.contextText;
-        if (original.size() > 900) original.resize(900);
-        if (userContext.size() > 300) userContext.resize(300);
-        std::string block = "[Raw input: " + verified.record.id + "]\n"
-            "Received UTC: " + verified.record.receivedUtc + "\n"
-            "State: " + verified.record.processingState + "\n"
-            "Kind: " + verified.record.kind + "\n"
-            "Verified source text (may be truncated):\n" + original + "\n";
-        if (!userContext.empty()) block += "Separate user context:\n" + userContext + "\n";
-        block += "\n";
-        append(block);
-        ++inputsIncluded;
+    const auto record = rdlit::readPerson(p.storage.persons, personId);
+    if (!record.ok) {
+        context << "Existing contact record could not be read: " << record.message << "\n";
+        return context.str();
     }
-    if (peopleIncluded == 0 && inputsIncluded == 0)
-        append("No contact profiles or readable raw inputs are currently available.\n");
-    append("\nOnly the records included above are available to answer workspace-specific questions.");
-    return context;
+    std::string notes = record.person.notes;
+    if (notes.size() > 4000) notes.resize(4000);
+    context << "Record ID: " << record.person.id << "\n"
+            << "Name: " << record.person.name << "\n"
+            << "Email: " << record.person.email << "\n"
+            << "Notes: " << notes << "\n"
+            << "Created UTC: " << record.person.createdUtc << "\n"
+            << "Updated UTC: " << record.person.updatedUtc << "\n";
+
+    const fs::path directory = rdlit::personDirectoryPath(p.storage.persons, personId);
+    std::ifstream dossier(directory / "dossier.txt", std::ios::binary);
+    if (dossier) {
+        std::string contents((std::istreambuf_iterator<char>(dossier)),
+            std::istreambuf_iterator<char>());
+        if (dossier.bad()) contents.clear();
+        if (contents.size() > 9000) contents.resize(9000);
+        if (!contents.empty()) context << "\nEXISTING DOSSIER:\n" << contents;
+    }
+    return context.str();
 }
 
 void reportCapture(const rdlit::RawInputResult& result, const RuntimePaths& p) {
@@ -1568,19 +1529,6 @@ bool handleCommand(const std::string& input,RuntimePaths& p) {
     else if(cmd.rfind(":storage set",0)==0)std::cout<<"\n[ERROR] Invalid path syntax. Quote paths containing spaces.\n\n";
     else if(cmd==":scan"||cmd=="scan")scanRawData(p);
     else if(cmd==":model"||cmd=="model")showModel(p);
-    else if(cmd==":ask"||cmd.rfind(":ask ",0)==0) {
-        const std::string question = clean.size() > 4 ? trim(clean.substr(4)) : std::string{};
-        std::cout << "\n" << g_terminal.paint(Tone::accent, "RDLIT LOCAL ASSISTANT") << "\n";
-        if (!p.aiEnabled || p.aiBackend != "ollama") {
-            std::cout << g_terminal.paint(Tone::error, "[ERROR] ")
-                      << "The local assistant is disabled in config/rdlit.toml.\n\n";
-        } else {
-            const auto answer = rdlit::askLocalModel(
-                p.assistantModel, buildRdlitWorkspaceContext(p), {}, question);
-            if (answer.ok) std::cout << answer.response << "\n\n";
-            else std::cout << g_terminal.paint(Tone::error, "[ERROR] ") << answer.error << "\n\n";
-        }
-    }
     else if(cmd==":delivery"||cmd.rfind(":delivery ",0)==0)printDeliverySummary(clean);
     else if(cmd.rfind(":review",0)==0)handleReview(clean,p);
     else if(cmd.rfind(":capture",0)==0)beginRawCapture(clean,p);
@@ -1641,5 +1589,4 @@ std::error_code rootError;
     while(true){std::cout<<g_terminal.paint(Tone::primary,"RDLIT> ")<<std::flush;if(!std::getline(std::cin,line))break;if(line.size()>=3&&static_cast<unsigned char>(line[0])==239&&static_cast<unsigned char>(line[1])==187&&static_cast<unsigned char>(line[2])==191)line.erase(0,3);if(!handleCommand(line,p))break;}
     std::cout<<"\nRDLIT session closed.\n";return 0;
 }
-
 
