@@ -427,7 +427,7 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
     const int leftWidth = std::max(20, std::min(24, width / 6));
-    const bool showRightPanel = width >= 112;
+    const bool showRightPanel = width >= 112 && (state.section != 0 || width >= 150);
     const int rightWidth = showRightPanel ? std::max(26, std::min(32, width / 4)) : 0;
     const int centerWidth = width - leftWidth - (showRightPanel ? rightWidth + 2 : 2);
     const int centerX = leftWidth + 2;
@@ -475,20 +475,27 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     } else {
         switch (state.section) {
         case 0: {
+            const int dashboardWidth = std::max(12, centerWidth - 4);
+            const bool twoColumns = dashboardWidth >= 76;
+            const int panelGap = 2;
+            const int leftPanelWidth = twoColumns ? (dashboardWidth - panelGap) / 2 : dashboardWidth;
+            const int rightPanelWidth = twoColumns ? dashboardWidth - leftPanelWidth - panelGap : dashboardWidth;
             const std::size_t maxRecords = std::max({
                 state.people.size(), state.inputs.size(), state.rawFiles, std::size_t{1}});
-            const auto volumeBar = [maxRecords](std::size_t count) {
+
+            const auto volumeBar = [maxRecords](std::size_t count, int cells) {
+                const std::size_t barWidth = static_cast<std::size_t>(std::max(3, cells));
                 const std::size_t filled = count == 0 ? 0 :
-                    std::min<std::size_t>(20, std::max<std::size_t>(1, (count * 20) / maxRecords));
+                    std::min(barWidth, std::max<std::size_t>(1, (count * barWidth) / maxRecords));
                 std::string bar = "[";
-                for (std::size_t cell = 0; cell < 20; ++cell)
+                for (std::size_t cell = 0; cell < barWidth; ++cell)
                     bar += cell < filled ? "█" : "░";
                 return bar + "]";
             };
-            const auto progressBar = [](std::size_t value, std::size_t total) {
-                constexpr std::size_t barWidth = 20;
-                const std::size_t filled = total == 0 ? 0 :
-                    std::min<std::size_t>(barWidth, (value * barWidth) / total);
+            const auto progressBar = [](std::size_t value, std::size_t total, int cells) {
+                if (total == 0) return std::string("[N/A]");
+                const std::size_t barWidth = static_cast<std::size_t>(std::max(3, cells));
+                const std::size_t filled = std::min(barWidth, (value * barWidth) / total);
                 std::string bar = "[";
                 bar.append(filled, '=');
                 if (filled < barWidth) {
@@ -508,9 +515,6 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             const std::size_t review = stateCount("needs_review");
             const std::size_t failed = stateCount("failed");
             const std::size_t totalInputs = state.inputs.size();
-            const auto stateBar = [&progressBar, totalInputs](std::size_t count) {
-                return totalInputs == 0 ? std::string("[N/A]") : progressBar(count, totalInputs);
-            };
 
             std::vector<const rdlit::PersonRecord*> updatedPeople;
             updatedPeople.reserve(state.people.size());
@@ -520,64 +524,145 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                     return left->updatedUtc > right->updatedUtc;
                 });
 
-            lines = {
-                "RDLIT WORKSPACE  /  OPERATIONAL DASHBOARD",
-                "LIVE VIEW OF LOCAL RECORDS, INTAKE AND REVIEW",
-                "",
-                "WORKSPACE INVENTORY",
-                "CONTACTS  " + std::to_string(state.people.size()) + "  " + volumeBar(state.people.size()),
-                "RAW INPUTS " + std::to_string(totalInputs) + "  " + volumeBar(totalInputs),
-                "RAW FILES  " + std::to_string(state.rawFiles) + "  " + volumeBar(state.rawFiles),
-                "STORAGE    " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE") +
-                    "   MODEL  " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"),
-                "",
-                "INTAKE PIPELINE  /  " + std::to_string(totalInputs) + " TOTAL",
-                "PENDING      " + std::to_string(pending) + "  " + stateBar(pending),
-                "PROCESSING   " + std::to_string(processing) + "  " + stateBar(processing),
-                "COMPLETED    " + std::to_string(completed) + "  " + stateBar(completed),
-                "NEEDS REVIEW " + std::to_string(review) + "  " + stateBar(review),
-                "FAILED       " + std::to_string(failed) + "  " + stateBar(failed),
-                "",
-                "LATEST RAW INPUTS  /  NEWEST FIRST",
-                "ID               STATE          SIZE"
+            const auto makePanel = [](int panelWidth, std::string panelTitle,
+                std::vector<std::string> body, std::size_t bodyRows) {
+                const int innerWidth = std::max(8, panelWidth - 2);
+                std::string label = " " + panelTitle + " ";
+                if (tuiColumns(label) > innerWidth)
+                    label = " " + tuiFit(panelTitle, std::max(1, innerWidth - 2));
+                const int filler = std::max(0, innerWidth - tuiColumns(label));
+                std::string top = "╔" + label;
+                for (int i = 0; i < filler; ++i) top += "═";
+                top += "╗";
+                std::vector<std::string> result;
+                result.reserve(bodyRows + 2);
+                result.push_back(std::move(top));
+                if (body.size() > bodyRows) body.resize(bodyRows);
+                while (body.size() < bodyRows) body.emplace_back();
+                for (const auto& item : body)
+                    result.push_back("║ " + tuiFit(item, std::max(1, panelWidth - 4)) + " ║");
+                std::string bottom = "╚";
+                for (int i = 0; i < innerWidth; ++i) bottom += "═";
+                bottom += "╝";
+                result.push_back(std::move(bottom));
+                return result;
             };
+            const auto joinPanels = [panelGap](const std::vector<std::string>& left,
+                const std::vector<std::string>& right) {
+                std::vector<std::string> joined;
+                const std::size_t rows = std::max(left.size(), right.size());
+                for (std::size_t i = 0; i < rows; ++i) {
+                    const std::string leftLine = i < left.size() ? left[i] : std::string();
+                    const std::string rightLine = i < right.size() ? right[i] : std::string();
+                    joined.push_back(leftLine + std::string(static_cast<std::size_t>(panelGap), ' ') + rightLine);
+                }
+                return joined;
+            };
+            const auto volumeLine = [&volumeBar](int panelWidth, std::string label, std::size_t count) {
+                const int inner = std::max(8, panelWidth - 4);
+                const std::string number = std::to_string(count);
+                const int cells = std::max(3, std::min(20,
+                    inner - static_cast<int>(label.size()) - static_cast<int>(number.size()) - 4));
+                return label + " " + number + " " + volumeBar(count, cells);
+            };
+            const auto stateLine = [&progressBar,totalInputs](int panelWidth,
+                std::string label, std::size_t count) {
+                const int inner = std::max(8, panelWidth - 4);
+                const std::string number = std::to_string(count);
+                const int cells = std::max(3, std::min(20,
+                    inner - static_cast<int>(label.size()) - static_cast<int>(number.size()) - 4));
+                return label + " " + number + " " + progressBar(count, totalInputs, cells);
+            };
+
+            std::vector<std::string> inventory = {
+                volumeLine(leftPanelWidth, "CONTACTS", state.people.size()),
+                volumeLine(leftPanelWidth, "RAW INPUTS", totalInputs),
+                volumeLine(leftPanelWidth, "RAW FILES", state.rawFiles),
+                "STORAGE   " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"),
+                "MODEL     " + std::string(state.aiReady ? "READY" : "NOT CONNECTED")
+            };
+            std::vector<std::string> pipeline = {
+                stateLine(rightPanelWidth, "PENDING", pending),
+                stateLine(rightPanelWidth, "PROCESSING", processing),
+                stateLine(rightPanelWidth, "COMPLETED", completed),
+                stateLine(rightPanelWidth, "NEEDS REVIEW", review),
+                stateLine(rightPanelWidth, "FAILED", failed)
+            };
+
+            std::vector<std::string> latestInputs;
+            const int inputInner = std::max(8, (twoColumns ? leftPanelWidth : dashboardWidth) - 4);
+            const int idWidth = std::max(8, std::min(16, inputInner / 3));
+            const int stateWidth = std::max(7, std::min(12, inputInner / 4));
+            latestInputs.push_back("RECORD ID   STATE   ORIGINAL SIZE");
             if (state.inputs.empty()) {
-                lines.push_back("No captured inputs yet. Use F3 or :capture.");
+                latestInputs.push_back("No captured inputs yet.");
+                latestInputs.push_back("Use F3 or :capture to add one.");
             } else {
-                const std::size_t count = std::min<std::size_t>(4, state.inputs.size());
+                const std::size_t count = std::min<std::size_t>(3, state.inputs.size());
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto& input = state.inputs[i];
-                    lines.push_back(" " + tuiFit(input.id, 16) + " " +
-                        tuiFit(input.processingState, 13) + " " +
+                    latestInputs.push_back(tuiFit(input.id, idWidth) + " " +
+                        tuiFit(input.processingState, stateWidth) + " " +
                         std::to_string(input.originalBytes) + " B");
                 }
             }
 
-            lines.push_back("");
-            lines.push_back("RECENTLY UPDATED CONTACTS");
+            std::vector<std::string> recentContacts;
+            const int contactPanelWidth = twoColumns ? rightPanelWidth : dashboardWidth;
+            const int contactInner = std::max(8, contactPanelWidth - 4);
+            const int nameWidth = std::max(8, contactInner / 2);
+            const int dateWidth = std::max(8, contactInner - nameWidth - 1);
+            recentContacts.push_back("PROFILE   LAST UPDATED (UTC)");
             if (updatedPeople.empty()) {
-                lines.push_back("No contact profiles yet. Use :person create.");
+                recentContacts.push_back("No contact profiles yet.");
+                recentContacts.push_back("Use :person create to add one.");
             } else {
                 const std::size_t count = std::min<std::size_t>(3, updatedPeople.size());
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto& person = *updatedPeople[i];
-                    lines.push_back(" " + tuiFit(person.name, 28) + " " +
-                        (person.updatedUtc.empty() ? "NO UPDATE DATE" : person.updatedUtc));
+                    recentContacts.push_back(tuiFit(person.name, nameWidth) + " " +
+                        tuiFit(person.updatedUtc.empty() ? "UNKNOWN" : person.updatedUtc, dateWidth));
                 }
             }
 
-            lines.push_back("");
-            lines.push_back("SESSION ACTIVITY");
-            if (state.recentActivity.empty()) {
-                lines.push_back("No commands executed in this session.");
-            } else {
+            std::vector<std::string> sessionActivity;
+            if (state.recentActivity.empty()) sessionActivity.push_back("No commands recorded in this session.");
+            else {
                 const std::size_t count = std::min<std::size_t>(4, state.recentActivity.size());
                 for (std::size_t i = 0; i < count; ++i)
-                    lines.push_back(" " + state.recentActivity[i]);
+                    sessionActivity.push_back(state.recentActivity[i]);
             }
+            while (sessionActivity.size() < 4) sessionActivity.emplace_back();
             if (!state.metricsError.empty())
-                lines.push_back("DATA WARNING  /  " + state.metricsError);
-            lines.push_back("F5 refreshes this dashboard. PgUp / PgDn scrolls its contents.");
+                sessionActivity[3] = "DATA WARNING  /  " + state.metricsError;
+
+            const auto inventoryPanel = makePanel(leftPanelWidth, "WORKSPACE INVENTORY", inventory, 5);
+            const auto pipelinePanel = makePanel(rightPanelWidth, "INTAKE PIPELINE", pipeline, 5);
+            const auto inputsPanel = makePanel(leftPanelWidth, "LATEST RAW INPUTS", latestInputs, 4);
+            const auto contactsPanel = makePanel(rightPanelWidth, "RECENT CONTACT UPDATES", recentContacts, 4);
+            const auto activityPanel = makePanel(dashboardWidth, "SESSION ACTIVITY", sessionActivity, 4);
+
+            lines.clear();
+            lines.push_back("LOCAL WORKSPACE  /  OPERATIONAL SNAPSHOT");
+            lines.emplace_back();
+            if (twoColumns) {
+                const auto topPanels = joinPanels(inventoryPanel, pipelinePanel);
+                lines.insert(lines.end(), topPanels.begin(), topPanels.end());
+                lines.emplace_back();
+                const auto lowerPanels = joinPanels(inputsPanel, contactsPanel);
+                lines.insert(lines.end(), lowerPanels.begin(), lowerPanels.end());
+            } else {
+                const auto appendPanel = [&lines](const std::vector<std::string>& panel) {
+                    lines.insert(lines.end(), panel.begin(), panel.end());
+                    lines.emplace_back();
+                };
+                appendPanel(inventoryPanel);
+                appendPanel(pipelinePanel);
+                appendPanel(inputsPanel);
+                appendPanel(contactsPanel);
+            }
+            lines.emplace_back();
+            lines.insert(lines.end(), activityPanel.begin(), activityPanel.end());
             break;
         }
         case 1: {
