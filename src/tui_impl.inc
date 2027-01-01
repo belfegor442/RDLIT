@@ -402,39 +402,25 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     // The space illustration lightly fills the area around the existing wordmark.
     // Two subtle star fields add breathing room without turning the header into
     // a full-screen banner or taking substantial space from the dashboard.
-    tuiBox(1, 1, width, 18);
+    tuiBox(1, 1, width, 13);
     tuiPut(2, 3, "  .       *          .     +        .             o       .       *", width - 6, Tone::muted);
     const std::string_view spaceArt[] = {
-        R"ARTX('      .      . + .  '      +         * '    *   o  .  .     ' o  +     + .     .    .              '       +     ')ARTX",
-        R"ARTX(     o      o            +        '  '       +                         +        '          . '   .        '  .   .)ARTX",
-        R"ARTX(       .           o  o    o   '         '      . '        +  +            o  '       .  +           '  .          +  .)ARTX",
-        R"ARTX( ' .     '  . . .                     o     .       '           + *    .        . o             . *       .   *)ARTX",
-        R"ARTX(     * +            .   .       +              .  .    .            '     o   o      o    o .                    *  .)ARTX",
-        R"ARTX(         +      +     +    . '        .   .               ' .  +                       *           '       ~~+)ARTX",
-        R"ARTX(* *   '     +       '    .         '          .      ' +             +    .       .      o .    +        +             .)ARTX",
-        R"ARTX(    '           + '    '               '        ' .        .           .    o                +    '             '   +)ARTX",
-        R"ARTX(' .   . o   .        .            |  .    |             .          o .    .   . . . +   .-.                   o)ARTX",
-        R"ARTX(          *       .    '  .   \  -+-    --o--   .            ' +                         ) ) '  .          ')ARTX",
-        R"ARTX(     +          '           *  \  |   '   |   *                   o   \   . + +  .    . '-´          .-.     o    '  .)ARTX",
-        R"ARTX(*       * . +          .        *                +  o     '            \                      .  ' '  ) )      +       +)ARTX",
-        R"ARTX(    .          '           +            . '             '   +~~    .    *          .-.      .        '-´  o      o  .)ARTX",
-        R"ARTX(+ .     .    .    +~~         . *   '           +     .         '          '  ' . (   )  +     .  +)ARTX",
-        R"ARTX(           '   '       +  .       '    .      '   . '      .      ' .  '           `-'     .           + .     '   . .)ARTX",
-        R"ARTX(.. . .           o  .          .   . .  +    o   *  '  +   '             .   o        o  o   .  ' * . *       .   .    ')ARTX",
-        R"ARTX(        . .           o  .                    +         .     '  .    .       ':.         *               ')ARTX",
-        R"ARTX(    . o      o  o o .         .:'      .-.          '      .        *   ' . .   '::._   .    * +    .            o +  ')ARTX",
-        R"ARTX( '                        _.::'   \   (   )   ' . .    '         .                '._)           .      .  .  +)ARTX",
-        R"ARTX(          +              (_.'      \   `-'  '       '    + . '         o .               . ':.     .             .  o)ARTX",
-        R"ARTX(' *  . +    .  ' '    '             *          .  .             .-.        '  +    * + *     '::._   .    .  o         .)ARTX",
-        R"ARTX(         +          o    '  '              '        .   '        ) )  .                  *     '._)    .         /)ARTX",
-        R"ARTX(    '      .                  o +       o        .    '     + . '-´     +    +   '  .                     o     /  .   o)ARTX",
-        R"ARTX(      * .    .  .  '  '     *        o       + '          o                +             '        '          ' *     ')ARTX",
-        R"ARTX( '                                        .        *    .    +  .        +      .    + .    .  o     .-.  .       +)ARTX",
-        R"ARTX(    o o   +  '      '    '  * '               .            .       . *      * .    '              . ( (              \)ARTX",
-        R"ARTX( .              |                 '  ':.              .:'              '                  |   .      `-' .  *   +     \)ARTX",
-        R"ARTX(       . . '  --o--        o   *       '::._      _.::'   o '  '     +        .  + * .  --o--    *            '   .    *)ARTX",
-        R"ARTX(   ' '          |    . o                 '._) +  (_.'                    .  +             |           +   .)ARTX",
-        R"ARTX(       . o + .     .     +     +~~   '                   o       +  .          o    .  .     .   o *    *   o  o  . . o)ARTX"
+        R"ART('      .      . + .  '      +         * ')ART",
+        R"ART('    *   o  .   .     ' o  +     + .     .    .              '       +     ')ART",
+        R"ART(     o      o            +        '  '       +                         +        '          . '   .        '  .   .      )ART",
+        R"ART(       .           o  o    o   '         '      . '        +  +            o  '       .  +           '  .          +  . )ART",
+        R"ART( ' .     '  . . .                     o     .       '           + *    .        . o             . *       .   *         )ART",
+        R"ART(     * +            .   .       +              .  .    .            '     o   o      o    o .                    *  .   )ART",
+        R"ART(         +      +     +    . '        .   .               ' .  +                       *           '       ~~+          )ART",
+        R"ART(* *   '     +       '    .         '          .      ' +             +    .       .      o .    +        +             .)ART",
+        R"ART(    '           + '    '               '        ' .        .           .    o                +    '             '   +   )ART",
+        R"ART(' .   . o   .        .            |  .    |             .          o .    .   . . . +   .-.                   o         )ART",
+        R"ART(          *       .    '  .   \  -+-    --o--   .            ' +                         ) ) '  .          '            )ART",
+        R"ART(     +          '           *  \  |   '   |   *                   o   \   . + +  .    . '-´          .-.     o    '  .  )ART",
+        R"ART(*       * . +          .        *                +  o     '            \                      .  ' '  ) )      +       +)ART",
+        R"ART(    .          '           +            . '             '   +~~    .    *          .-.      .        '-´  o      o  .   )ART",
+        R"ART(+ .     .    .    +~~         . *   '           +     .         '          '  ' . (   )  +     .  +                     )ART",
+        R"ART(           '   '       +  .       '    .      '   . '      .      ' .  '           `-'     .           + .     '   . . .)ART"
     };
     const auto splitArtCells = [](std::string_view line) {
         std::vector<std::string> cells;
@@ -496,7 +482,7 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     tuiPut(11, 3, "      +           .         *          .       o           .             +", width - 6, Tone::muted);
     tuiPut(12, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
 
-    const int contentY = 19;
+    const int contentY = 14;
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
     const int leftWidth = std::max(20, std::min(24, width / 6));
