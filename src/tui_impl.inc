@@ -11,6 +11,12 @@ struct TuiState {
     int peopleSort = 0;
     int inputSort = 0;
     std::vector<rdlit::AiChatTurn> chatHistory;
+    std::vector<rdlit::AiChatTurn> interviewTranscript;
+    std::string interviewPersonName;
+    std::string interviewPersonId;
+    bool interviewActive = false;
+    bool interviewCreatePending = false;
+    bool interviewAwaitingNewName = false;
     bool assistantReady = false;
     std::string command;
     std::size_t commandCursor = 0;
@@ -31,7 +37,7 @@ struct TuiState {
 
 constexpr const char* kTuiSections[] = {
     "Overview", "Contacts", "Raw Inputs", "Review Queue",
-    "Raw Data", "Local Model", "Storage", "Help", "Ask RDLIT", "Exit"
+    "Raw Data", "Local Model", "Storage", "Help", "Interview", "Exit"
 };
 constexpr int kTuiSectionCount = 10;
 
@@ -298,6 +304,7 @@ std::vector<std::string> tuiLines(std::string_view input, int width) {
             const std::size_t tokenStart = position;
             const bool whitespace = std::isspace(static_cast<unsigned char>(line[position])) != 0;
             while (position < line.size() &&
+                   (std::isspace(static_cast<unsigned char>(line[position])) != 0) == whitespace) {
                 ++position;
             }
             const std::string token = line.substr(tokenStart, position - tokenStart);
@@ -389,30 +396,281 @@ void tuiRefresh(TuiState& state, const RuntimePaths& paths) {
     if (state.selectedInput >= visibleInputs.size()) state.selectedInput = visibleInputs.empty() ? 0 : visibleInputs.size() - 1;
 }
 
-void tuiAskRdlit(TuiState& state, RuntimePaths& paths, const std::string& question) {
-    const std::string cleanQuestion = trim(question);
-    if (cleanQuestion.empty()) return;
-    if (!paths.aiEnabled || paths.aiBackend != "ollama") {
-        state.notification = "Assistant disabled in config";
-        state.chatHistory.push_back({"user", cleanQuestion});
-        state.chatHistory.push_back({"assistant", "The local assistant is disabled. Enable the local Ollama backend in config/rdlit.toml."});
-    } else {
-        const auto answer = rdlit::askLocalModel(
-            paths.assistantModel, buildRdlitWorkspaceContext(paths), state.chatHistory, cleanQuestion);
-        state.chatHistory.push_back({"user", cleanQuestion});
-        if (answer.ok) {
-            state.chatHistory.push_back({"assistant", answer.response});
-            state.notification = "RDLIT answered";
-        } else {
-            state.chatHistory.push_back({"assistant", "[LOCAL ASSISTANT ERROR] " + answer.error});
-            state.notification = "Assistant request failed";
-        }
-    }
-    while (state.chatHistory.size() > 12) state.chatHistory.erase(state.chatHistory.begin());
-    state.recentActivity.insert(state.recentActivity.begin(), "QUESTION  " + cleanQuestion);
-    if (state.recentActivity.size() > 6) state.recentActivity.resize(6);
+void tuiStartInterview(TuiState& state) {
+    state.interviewActive = true;
+    state.interviewCreatePending = false;
+    state.interviewAwaitingNewName = false;
+    state.interviewPersonName.clear();
+    state.interviewPersonId.clear();
+    state.interviewTranscript.clear();
+    state.chatHistory.clear();
+    state.chatHistory.push_back({"assistant",
+        "¿Sobre qué persona quieres que te haga preguntas para completar su expediente? "
+        "Escribe el nombre exacto de un contacto existente o «nuevo: Nombre Apellidos» para crear uno al finalizar."});
     state.result.clear();
     state.resultTitle.clear();
+    state.resultScroll = 0;
+    state.command.clear();
+    state.commandCursor = 0;
+    state.editingCommand = false;
+    state.workspaceFocus = false;
+    state.notification = "Interview ready";
+}
+
+void tuiCancelInterview(TuiState& state) {
+    state.interviewActive = false;
+    state.interviewCreatePending = false;
+    state.interviewAwaitingNewName = false;
+    state.interviewPersonName.clear();
+    state.interviewPersonId.clear();
+    state.interviewTranscript.clear();
+    state.chatHistory.clear();
+    state.command.clear();
+    state.commandCursor = 0;
+    state.editingCommand = false;
+    state.resultTitle = "INTERVIEW CANCELLED";
+    state.result = "Interview cancelled. No answers were saved and no new contact was created.";
+    state.resultScroll = 0;
+    state.notification = "Interview cancelled";
+}
+
+void tuiTrimChatHistory(TuiState& state) {
+    while (state.chatHistory.size() > 12) state.chatHistory.erase(state.chatHistory.begin());
+}
+
+bool tuiInterviewQuestion(TuiState& state, RuntimePaths& paths,
+    const std::string& instruction, const std::vector<rdlit::AiChatTurn>& history) {
+    if (!paths.aiEnabled || paths.aiBackend != "ollama" || !state.assistantReady) {
+        state.chatHistory.push_back({"assistant",
+            "[ASSISTANT UNAVAILABLE] The local interview model is not connected. "
+            "Check :model and the assistant model in config/rdlit.toml."});
+        state.notification = "Interview model unavailable";
+        tuiTrimChatHistory(state);
+        return false;
+    }
+
+    const std::string context = buildRdlitInterviewContext(
+        paths, state.interviewPersonName, state.interviewPersonId);
+    const auto answer = rdlit::generateInterviewQuestion(
+        paths.assistantModel, context, history, instruction);
+    if (!answer.ok) {
+        state.chatHistory.push_back({"assistant", "[INTERVIEW ERROR] " + answer.error});
+        state.notification = "Interview request failed";
+        tuiTrimChatHistory(state);
+        return false;
+    }
+    const auto questionMarks = static_cast<std::size_t>(
+        std::count(answer.response.begin(), answer.response.end(), '?'));
+    if (questionMarks != 1) {
+        state.chatHistory.push_back({"assistant",
+            "[INTERVIEW FORMAT ERROR] The model did not return exactly one question. "
+            "Type :retry to repeat the last question."});
+        state.notification = "Interview question format rejected";
+        tuiTrimChatHistory(state);
+        return false;
+    }
+
+    state.chatHistory.push_back({"assistant", answer.response});
+    state.interviewTranscript.push_back({"assistant", answer.response});
+    state.notification = "RDLIT asked a question";
+    tuiTrimChatHistory(state);
+    return true;
+}
+
+bool tuiSelectInterviewSubject(TuiState& state, RuntimePaths& paths, const std::string& selection) {
+    const std::string chosen = trim(selection);
+    if (chosen.empty()) {
+        state.chatHistory.push_back({"assistant", "Indica el nombre de un contacto o escribe «nuevo: Nombre Apellidos»."});
+        return false;
+    }
+
+    const std::string lowered = lower(chosen);
+    constexpr std::string_view createPrefix = "nuevo:";
+    if (state.interviewAwaitingNewName || lowered.rfind(createPrefix, 0) == 0) {
+        const std::string name = state.interviewAwaitingNewName
+            ? chosen : trim(chosen.substr(createPrefix.size()));
+        if (name.empty()) {
+            state.interviewAwaitingNewName = true;
+            state.chatHistory.push_back({"assistant", "¿Qué nombre completo tendrá el nuevo expediente? Escribe el nombre ahora."});
+            return false;
+        }
+        const auto duplicate = std::find_if(state.people.begin(), state.people.end(),
+            [&](const auto& person) { return lower(person.name) == lower(name); });
+        if (duplicate != state.people.end()) {
+            state.interviewPersonName = duplicate->name;
+            state.interviewPersonId = duplicate->id;
+            state.interviewCreatePending = false;
+        } else {
+            state.interviewPersonName = name;
+            state.interviewPersonId.clear();
+            state.interviewCreatePending = true;
+        }
+        state.interviewAwaitingNewName = false;
+    } else {
+        std::vector<const rdlit::PersonRecord*> matches;
+        for (const auto& person : state.people) {
+            if (lower(person.id) == lowered || lower(person.name) == lowered)
+                matches.push_back(&person);
+        }
+        if (matches.size() != 1) {
+            if (matches.empty()) {
+                state.chatHistory.push_back({"assistant",
+                    "No encuentro ese contacto. Comprueba el nombre o ID, o escribe «nuevo: Nombre Apellidos» para iniciar un expediente nuevo."});
+            } else {
+                std::string choices = "Hay varios expedientes con ese nombre. Indica uno de estos ID: ";
+                for (std::size_t i = 0; i < matches.size(); ++i) {
+                    if (i) choices += ", ";
+                    choices += matches[i]->id;
+                }
+                state.chatHistory.push_back({"assistant", std::move(choices)});
+            }
+            return false;
+        }
+        state.interviewPersonName = matches.front()->name;
+        state.interviewPersonId = matches.front()->id;
+        state.interviewCreatePending = false;
+    }
+
+    state.chatHistory.push_back({"user", "Interview subject: " + state.interviewPersonName});
+    const auto history = state.chatHistory;
+    const std::string instruction =
+        "Start the interview now for the contact named '" + state.interviewPersonName +
+        "'. Review the supplied existing dossier and ask the single most useful first question "
+        "about information that is missing or worth clarifying. Do not ask for the person's name again.";
+    return tuiInterviewQuestion(state, paths, instruction, history);
+}
+
+void tuiFinishInterview(TuiState& state, RuntimePaths& paths) {
+    const bool hasAnswers = std::any_of(state.interviewTranscript.begin(), state.interviewTranscript.end(),
+        [](const auto& turn) { return turn.role == "user"; });
+    if (!hasAnswers) {
+        state.chatHistory.push_back({"assistant", "Todavía no has respondido ninguna pregunta. La entrevista sigue abierta; usa :cancel para descartarla."});
+        state.notification = "No interview answers to save";
+        return;
+    }
+
+    std::ostringstream captured;
+    auto* previous = std::cout.rdbuf(captured.rdbuf());
+    try {
+        bool contactReady = true;
+        if (state.interviewCreatePending) {
+            const auto created = rdlit::createPerson(
+                paths.storage.persons, state.interviewPersonName, {}, {});
+            if (!created.ok) {
+                std::cout << "[INTERVIEW NOT SAVED] New contact creation failed: "
+                          << created.message << "\n";
+                contactReady = false;
+            } else {
+                state.interviewPersonId = created.person.id;
+                std::cout << "[CONTACT CREATED] " << created.person.name
+                          << " | " << created.person.id << "\n";
+            }
+        }
+
+        if (contactReady) {
+            std::ostringstream transcript;
+            transcript << "RDLIT CONTACT INTERVIEW\n"
+                       << "SUBJECT: " << state.interviewPersonName << "\n"
+                       << "RECORD ID: " << (state.interviewPersonId.empty()
+                            ? "not supplied" : state.interviewPersonId) << "\n\n";
+            for (const auto& turn : state.interviewTranscript) {
+                if (turn.role == "assistant") {
+                    transcript << "RDLIT QUESTION: " << turn.content << "\n";
+                } else {
+                    transcript << "USER ANSWER: " << state.interviewPersonName << ": "
+                               << turn.content << "\n";
+                }
+            }
+
+            const auto raw = rdlit::captureRawText(paths.storage.rawInbox, transcript.str());
+            reportCapture(raw, paths);
+        }
+    } catch (const std::exception& error) {
+        std::cout << "[INTERVIEW ERROR] " << error.what() << "\n";
+    } catch (...) {
+        std::cout << "[INTERVIEW ERROR] Unexpected failure while saving the interview.\n";
+    }
+    std::cout.rdbuf(previous);
+
+    state.result = tuiStripAnsi(captured.str());
+    state.resultTitle = "INTERVIEW DELIVERY";
+    state.interviewActive = false;
+    state.interviewCreatePending = false;
+    state.interviewAwaitingNewName = false;
+    state.notification = "Interview finished";
+    state.command.clear();
+    state.commandCursor = 0;
+    state.editingCommand = false;
+    state.resultScroll = 0;
+    tuiRefresh(state, paths);
+}
+
+void tuiInterviewReply(TuiState& state, RuntimePaths& paths, const std::string& answer) {
+    const std::string clean = trim(answer);
+    if (clean.empty()) return;
+    const std::string command = lower(clean);
+    if (command == ":cancel" || command == "cancel") {
+        tuiCancelInterview(state);
+        return;
+    }
+    if (command == ":finish" || command == "finish" || command == ":done") {
+        tuiFinishInterview(state, paths);
+        return;
+    }
+    if (command == ":retry") {
+        std::vector<rdlit::AiChatTurn> history = state.chatHistory;
+        if (!history.empty() && history.back().role == "assistant" &&
+            (history.back().content.rfind("[INTERVIEW ERROR]", 0) == 0 ||
+             history.back().content.rfind("[INTERVIEW FORMAT ERROR]", 0) == 0))
+            history.pop_back();
+        std::string instruction = "Start the interview and ask its first question about " +
+            state.interviewPersonName + ".";
+        if (!state.interviewTranscript.empty() && state.interviewTranscript.back().role == "user")
+            instruction = "The last answer was: " + state.interviewTranscript.back().content +
+                ". Continue the interview about " + state.interviewPersonName +
+                " and ask exactly one next question.";
+        tuiInterviewQuestion(state, paths, instruction, history);
+        state.resultScroll = std::numeric_limits<std::size_t>::max();
+        return;
+    }
+
+    state.result.clear();
+    state.resultTitle.clear();
+    if (state.interviewPersonName.empty()) {
+        if (!tuiSelectInterviewSubject(state, paths, clean)) {
+            tuiTrimChatHistory(state);
+            state.resultScroll = std::numeric_limits<std::size_t>::max();
+            return;
+        }
+        state.resultScroll = std::numeric_limits<std::size_t>::max();
+        return;
+    }
+
+    std::size_t transcriptBytes = state.interviewPersonName.size() + 128;
+    for (const auto& turn : state.interviewTranscript)
+        transcriptBytes += turn.content.size() + 32;
+    if (transcriptBytes + clean.size() + 64 > 17000) {
+        state.chatHistory.push_back({"assistant",
+            "La entrevista ha alcanzado el límite seguro de tamaño. Usa :finish para guardar las respuestas recogidas."});
+        state.notification = "Interview size limit reached";
+        tuiTrimChatHistory(state);
+        return;
+    }
+
+    state.chatHistory.push_back({"user", clean});
+    state.interviewTranscript.push_back({"user", clean});
+    std::vector<rdlit::AiChatTurn> history = state.chatHistory;
+    if (!history.empty()) history.pop_back();
+    const std::string instruction =
+        "INTERVIEW SUBJECT: " + state.interviewPersonName + ".\n"
+        "The user's answer to the previous question is: " + clean + "\n"
+        "Continue the interview. Consider the existing dossier and all previous answers. "
+        "Ask exactly one next useful question, do not repeat an answered topic, and do not provide a summary.";
+    tuiInterviewQuestion(state, paths, instruction, history);
+
+    state.recentActivity.insert(state.recentActivity.begin(),
+        "INTERVIEW ANSWER  " + state.interviewPersonName);
+    if (state.recentActivity.size() > 6) state.recentActivity.resize(6);
     state.resultScroll = std::numeric_limits<std::size_t>::max();
     state.command.clear();
     state.commandCursor = 0;
@@ -965,25 +1223,26 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                 "F4        : cycle sorting in the active explorer",
                 "F5        : refresh records and local model status",
                 "PgUp/PgDn : scroll long dashboards, results and chat history",
-                "Type      : enter a question in Ask RDLIT or a command in the command bar",
+                "Type      : answer the question RDLIT asks in Interview",
                 "Esc       : clear an explorer filter or the command line", "",
-                "ASK RDLIT", "Open Ask RDLIT, type a message and press Enter.",
-                "The local assistant can ask a follow-up question when clarification is needed.",
-                "Its workspace access is read-only. Conversation lasts for this session.",
-                "CLI: :ask <question>"};
+                "RDLIT INTERVIEW", "Open Interview. RDLIT asks who the dossier is about.",
+                "Choose an existing contact by exact name/ID or write: nuevo: Full Name",
+                "RDLIT asks one question at a time and adapts to each answer.",
+                "Use :finish to save answers through the existing raw-input pipeline.",
+                "Use :retry to repeat a failed question.",
+                "Use :cancel to discard the temporary interview without saving."};
             break;
         case 8: {
-            lines = {"RDLIT LOCAL ASSISTANT / CONVERSATION",
+            lines = {"RDLIT INTERVIEW  /  CONTACT DOSSIER",
                 "MODEL: " + paths.assistantModel,
                 "STATUS: " + std::string(state.assistantReady ? "READY" : "NOT CONNECTED"),
-                "Ask questions about stored contacts, raw inputs or general topics.",
-                "RDLIT may ask a focused follow-up question when it needs clarification.",
-                "Workspace answers use the records included in the verified read-only context.",
+                "RDLIT asks one question at a time and adapts to your answers.",
+                state.interviewPersonName.empty()
+                    ? "SUBJECT: waiting for your selection"
+                    : "SUBJECT: " + state.interviewPersonName,
                 ""};
             if (state.chatHistory.empty()) {
-                lines.push_back("No messages yet.");
-                lines.push_back("Type a question in the RDLIT> bar below and press Enter.");
-                lines.push_back("Example: Which contacts were updated most recently?");
+                lines.push_back("Press Enter to start a new interview.");
             } else {
                 for (const auto& turn : state.chatHistory) {
                     const std::string label = turn.role == "assistant" ? "RDLIT: " : "YOU: ";
@@ -991,7 +1250,14 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                     lines.emplace_back();
                 }
             }
-            lines.push_back("Session-only history  /  No automatic changes to stored records.");
+            if (state.interviewActive) {
+                lines.push_back("ANSWER IN THE INPUT BAR BELOW.");
+                lines.push_back(":finish  Save the interview and process its answers");
+                lines.push_back(":cancel  Discard the interview without saving");
+            } else {
+                lines.push_back("Press Enter to start another interview.");
+            }
+            lines.push_back("Answers remain temporary until you choose :finish.");
             break;
         }
         case 9:
@@ -1033,7 +1299,7 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         }
         if (displayLines.size() > availableRows && availableRows > 0) {
             const std::string hint = state.section == 0 ? "Dashboard lines " :
-                (state.section == 8 ? "Conversation lines " : "Lines ");
+                (state.section == 8 ? "Interview lines " : "Lines ");
             const std::string scrollHint = hint + std::to_string(state.resultScroll + 1) + "-" +
                 std::to_string(end) + " of " + std::to_string(displayLines.size()) +
                 "  |  PgUp/PgDn scroll";
@@ -1093,11 +1359,13 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
 
     tuiPut(footerY, 1, "+" + std::string(static_cast<std::size_t>(width - 2), '-') + "+", width, Tone::muted);
     const std::string commandLine = state.command.empty() && !state.editingCommand
-        ? (state.section == 8 ? "RDLIT> Ask a question..." : "RDLIT> Enter command or raw text...")
+        ? (state.section == 8
+            ? (state.interviewActive ? "RDLIT> Type your answer..." : "RDLIT> Press Enter to start interview...")
+            : "RDLIT> Enter command or raw text...")
         : "RDLIT> " + state.command;
     tuiPut(footerY + 1, 3, commandLine, width - 5,
         state.editingCommand ? Tone::primary : Tone::muted);
-    tuiPut(footerY + 2, 3, "F1 Help  F2 Filter  F3 Capture  F4 Sort  F5 Refresh  TAB Focus  ENTER Open/Ask  PGUP/PGDN Scroll  ESC Clear", width - 6, Tone::muted);
+    tuiPut(footerY + 2, 3, "F1 Help  F2 Filter  F3 Capture  F4 Sort  F5 Refresh  TAB Focus  ENTER Open/Answer  PGUP/PGDN Scroll  ESC Clear", width - 6, Tone::muted);
     if (state.editingCommand) {
         const std::string beforeCursor = state.command.substr(0, state.commandCursor);
         std::cout << "\x1b[?25h\x1b[" << footerY + 1 << ';'
@@ -1152,6 +1420,7 @@ void tuiActivateSection(TuiState& state, RuntimePaths& paths) {
     case 6: tuiRunCommand(state, paths, ":storage"); break;
     case 7: tuiRunCommand(state, paths, ":help"); break;
     case 8:
+        if (!state.interviewActive) tuiStartInterview(state);
         state.workspaceFocus = false;
         state.resultScroll = std::numeric_limits<std::size_t>::max();
         break;
@@ -1303,10 +1572,12 @@ void runTerminalUi(RuntimePaths& paths) {
 
             if (key == 13) {
                 const std::string command = state.command;
-                if (state.section == 8 && !trim(command).empty() && trim(command).front() != ':')
-                    tuiAskRdlit(state, paths, command);
-                else
+                if (state.section == 8) {
+                    if (!state.interviewActive) tuiStartInterview(state);
+                    tuiInterviewReply(state, paths, command);
+                } else {
                     tuiRunCommand(state, paths, command);
+                }
                 pendingHighSurrogate = 0;
                 continue;
             }
@@ -1469,10 +1740,12 @@ void runTerminalUi(RuntimePaths& paths) {
         if (key == 13) {
             if (state.editingCommand) {
                 const std::string command = state.command;
-                if (state.section == 8 && !trim(command).empty() && trim(command).front() != ':')
-                    tuiAskRdlit(state, paths, command);
-                else
+                if (state.section == 8) {
+                    if (!state.interviewActive) tuiStartInterview(state);
+                    tuiInterviewReply(state, paths, command);
+                } else {
                     tuiRunCommand(state, paths, command);
+                }
             } else if (state.workspaceFocus && state.section == 1) {
                 const auto visible = tuiVisiblePeople(state);
                 if (!visible.empty() && state.selectedPerson < visible.size())
@@ -1521,4 +1794,3 @@ void runTerminalUi(RuntimePaths& paths) {
     std::cout << "\x1b[?25h\x1b[?1049l" << std::flush;
 #endif
 }
-
