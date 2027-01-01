@@ -131,6 +131,9 @@ AppConfig loadConfig(
         } else if (inAiSection && key == "model") {
             std::string value;
             if (parseString(rawValue, value) && !value.empty()) config.aiModel = value;
+        } else if (inAiSection && key == "assistant_model") {
+            std::string value;
+            if (parseString(rawValue, value) && !value.empty()) config.assistantModel = value;
         } else if (inAiSection && key == "enabled") {
             config.aiEnabled = (rawValue == "true");
         }
