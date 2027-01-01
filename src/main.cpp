@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <iomanip>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -96,6 +97,7 @@ struct RuntimePaths {
     bool aiEnabled = false;
     std::string aiBackend = "disabled";
     std::string aiModel = "rdlit-extractor:0.1.7";
+    std::string assistantModel = "qwen3:4b-instruct-2507-q4_K_M";
 };
 std::string trim(std::string value) {
     auto first=std::find_if_not(value.begin(),value.end(),[](unsigned char c){return std::isspace(c)!=0;});
@@ -159,6 +161,7 @@ void printHelp() {
       <<"  :storage                      Show storage location\n  :storage set <path>           Change storage location\n"
       <<"  :scan                         Inventory Raw Data files\n"
       <<"  :model                        Local AI configuration\n"
+      <<"  :ask <question>               Ask the local RDLIT assistant\n"
       <<"  :delivery <ve> <va> <vr> <de> <da> <dr>  Print edit summary\n"
       <<"  :review list                  List AI items requiring review\n"
       <<"  :review show <INPUT-ID>       Inspect reasons and verify source evidence\n"
@@ -181,11 +184,13 @@ void showStorage(const RuntimePaths& p) {
 void showStatus(const RuntimePaths& p) {
     std::string error;const auto people=rdlit::listPeople(p.storage.persons,error);
     const bool aiReady = p.aiEnabled && p.aiBackend == "ollama" && rdlit::isLocalOllamaAvailable(p.aiModel);
+    const bool assistantReady = p.aiEnabled && p.aiBackend == "ollama" && rdlit::isLocalOllamaAvailable(p.assistantModel);
     std::cout<<"\n"<<g_terminal.paint(Tone::accent,"RUNTIME STATUS")<<"\n  Application  : RDLIT "<<kVersion<<"\n  Install root : "<<pathToUtf8(p.root)
       <<"\n  Storage      : "<<g_terminal.paint(p.storageState.ok?Tone::success:Tone::error,p.storageState.ok?"READY":"UNAVAILABLE")<<"\n  Data root    : "<<pathToUtf8(p.storage.root)
       <<"\n  People       : "<<people.size()<<"\n  Raw inputs   : "<<rdlit::countRawInputs(p.storage.rawInbox)
       <<"\n  Raw files    : "<<rdlit::countFiles(p.storage.rawData)
-      <<"\n  Local AI     : "<<g_terminal.paint(aiReady?Tone::success:Tone::warning,aiReady?"READY (OLLAMA LOCAL)":"NOT CONNECTED")<<" ("<<p.aiModel<<")"
+      <<"\n  Extraction AI: "<<g_terminal.paint(aiReady?Tone::success:Tone::warning,aiReady?"READY":"NOT CONNECTED")<<" ("<<p.aiModel<<")"
+      <<"\n  Assistant    : "<<g_terminal.paint(assistantReady?Tone::success:Tone::warning,assistantReady?"READY":"NOT CONNECTED")<<" ("<<p.assistantModel<<")"
       <<"\n  Network      : "<<g_terminal.paint(Tone::muted,"NO NETWORK CLIENT")
       <<"\n  Database     : "<<g_terminal.paint(Tone::muted,"NONE (FILESYSTEM RECORDS)")<<"\n";
     if(!error.empty())std::cout<<"  Record warning: "<<error<<"\n";
@@ -207,17 +212,98 @@ void scanRawData(const RuntimePaths& p) {
 void showModel(const RuntimePaths& p) {
     const bool ready = p.aiEnabled && p.aiBackend == "ollama" &&
         rdlit::isLocalOllamaAvailable(p.aiModel);
+    const bool assistantReady = p.aiEnabled && p.aiBackend == "ollama" &&
+        rdlit::isLocalOllamaAvailable(p.assistantModel);
     std::cout<<"\n"<<g_terminal.paint(Tone::accent,"LOCAL MODEL CONFIGURATION")
       <<"\n  Config       : "<<pathToUtf8(p.configFile)
       <<"\n  Backend      : "<<p.aiBackend
-      <<"\n  Model        : "<<p.aiModel
+      <<"\n  Extraction   : "<<p.aiModel
+      <<"\n  Assistant    : "<<p.assistantModel
       <<"\n  Endpoint     : 127.0.0.1:11434 (loopback only)"
-      <<"\n  Status       : "<<g_terminal.paint(ready?Tone::success:Tone::warning,ready?"READY":"NOT AVAILABLE")
+      <<"\n  Extractor    : "<<g_terminal.paint(ready?Tone::success:Tone::warning,ready?"READY":"NOT AVAILABLE")
+      <<"\n  Assistant    : "<<g_terminal.paint(assistantReady?Tone::success:Tone::warning,assistantReady?"READY":"NOT AVAILABLE")
       <<"\n  Enabled      : "<<(p.aiEnabled?"yes":"no")
       <<"\n  Remote API   : disabled"
       <<"\n  Network      : disabled by design"
-      <<"\n\nRaw text is saved before inference. Model output is treated as untrusted until exact-evidence and field validation pass.\n\n";
+      <<"\n\nExtraction and conversation use separate local models and prompts. Workspace questions are read-only; raw text is saved before extraction.\n\n";
 }
+std::string buildRdlitWorkspaceContext(const RuntimePaths& p) {
+    constexpr std::size_t contextLimit = 16000;
+    std::string context;
+    context.reserve(contextLimit);
+    const auto append = [&](const std::string& value) {
+        if (context.size() >= contextLimit) return;
+        const std::size_t remaining = contextLimit - context.size();
+        context.append(value, 0, std::min(value.size(), remaining));
+    };
+
+    append("WORKSPACE SUMMARY\n");
+    append("Storage: " + std::string(p.storageState.ok ? "READY" : "UNAVAILABLE") + "\n");
+    if (!p.storageState.ok) append("Storage detail: " + p.storageState.message + "\n");
+
+    std::string peopleError;
+    auto people = rdlit::listPeople(p.storage.persons, peopleError);
+    std::stable_sort(people.begin(), people.end(),
+        [](const auto& left, const auto& right) {
+            return left.updatedUtc > right.updatedUtc;
+        });
+    append("Contact count: " + std::to_string(people.size()) + "\n");
+    append("CONTACT PROFILES (up to 24 most recently updated)\n");
+    std::size_t peopleIncluded = 0;
+    for (const auto& person : people) {
+        if (peopleIncluded >= 24 || context.size() >= 9000) break;
+        std::string block = "[Contact: " + person.id + "]\n"
+            "Name: " + person.name + "\n"
+            "Email: " + person.email + "\n"
+            "Notes: " + person.notes + "\n"
+            "Updated UTC: " + person.updatedUtc + "\n";
+        const fs::path directory = rdlit::personDirectoryPath(p.storage.persons, person.id);
+        std::ifstream dossier(directory / "dossier.txt", std::ios::binary);
+        if (dossier) {
+            std::string content((std::istreambuf_iterator<char>(dossier)),
+                std::istreambuf_iterator<char>());
+            if (dossier.bad()) content.clear();
+            if (content.size() > 600) content.resize(600);
+            if (!content.empty()) block += "Dossier:\n" + content + "\n";
+        }
+        block += "\n";
+        append(block);
+        ++peopleIncluded;
+    }
+    if (!peopleError.empty()) append("Contact data warning: " + peopleError + "\n");
+
+    std::string inputError;
+    const auto inputs = rdlit::listRawInputs(p.storage.rawInbox, inputError);
+    append("Raw input count: " + std::to_string(inputs.size()) + "\n");
+    append("LATEST RAW INPUTS (up to 8; integrity checked before inclusion)\n");
+    std::size_t inputsIncluded = 0;
+    for (const auto& record : inputs) {
+        if (inputsIncluded >= 8 || context.size() >= contextLimit) break;
+        const auto verified = rdlit::readRawInput(p.storage.rawInbox, record.id);
+        if (!verified.ok) {
+            append("[Raw input: " + record.id + "] NOT INCLUDED: " + verified.message + "\n");
+            continue;
+        }
+        std::string original = verified.originalText;
+        std::string userContext = verified.contextText;
+        if (original.size() > 900) original.resize(900);
+        if (userContext.size() > 300) userContext.resize(300);
+        std::string block = "[Raw input: " + verified.record.id + "]\n"
+            "Received UTC: " + verified.record.receivedUtc + "\n"
+            "State: " + verified.record.processingState + "\n"
+            "Kind: " + verified.record.kind + "\n"
+            "Verified source text (may be truncated):\n" + original + "\n";
+        if (!userContext.empty()) block += "Separate user context:\n" + userContext + "\n";
+        block += "\n";
+        append(block);
+        ++inputsIncluded;
+    }
+    if (peopleIncluded == 0 && inputsIncluded == 0)
+        append("No contact profiles or readable raw inputs are currently available.\n");
+    append("\nOnly the records included above are available to answer workspace-specific questions.");
+    return context;
+}
+
 void reportCapture(const rdlit::RawInputResult& result, const RuntimePaths& p) {
     if (!result.ok) {
         std::cout<<"\n"<<g_terminal.paint(Tone::error,"[CAPTURE FAILED]")<<" "<<result.message<<"\n"
@@ -1482,6 +1568,19 @@ bool handleCommand(const std::string& input,RuntimePaths& p) {
     else if(cmd.rfind(":storage set",0)==0)std::cout<<"\n[ERROR] Invalid path syntax. Quote paths containing spaces.\n\n";
     else if(cmd==":scan"||cmd=="scan")scanRawData(p);
     else if(cmd==":model"||cmd=="model")showModel(p);
+    else if(cmd==":ask"||cmd.rfind(":ask ",0)==0) {
+        const std::string question = clean.size() > 4 ? trim(clean.substr(4)) : std::string{};
+        std::cout << "\n" << g_terminal.paint(Tone::accent, "RDLIT LOCAL ASSISTANT") << "\n";
+        if (!p.aiEnabled || p.aiBackend != "ollama") {
+            std::cout << g_terminal.paint(Tone::error, "[ERROR] ")
+                      << "The local assistant is disabled in config/rdlit.toml.\n\n";
+        } else {
+            const auto answer = rdlit::askLocalModel(
+                p.assistantModel, buildRdlitWorkspaceContext(p), {}, question);
+            if (answer.ok) std::cout << answer.response << "\n\n";
+            else std::cout << g_terminal.paint(Tone::error, "[ERROR] ") << answer.error << "\n\n";
+        }
+    }
     else if(cmd==":delivery"||cmd.rfind(":delivery ",0)==0)printDeliverySummary(clean);
     else if(cmd.rfind(":review",0)==0)handleReview(clean,p);
     else if(cmd.rfind(":capture",0)==0)beginRawCapture(clean,p);
@@ -1518,7 +1617,7 @@ std::error_code rootError;
     const fs::path root=rootError?fs::current_path():executablePath.parent_path();
     RuntimePaths p;p.root=root;p.configFile=root/"config"/"rdlit.toml";p.models=root/"models";p.logs=root/"logs";
     const auto config=rdlit::loadConfig(p.configFile,root);p.storage=rdlit::makeStorageLayout(config.storageRoot);
-    p.aiEnabled=config.aiEnabled;p.aiBackend=config.aiBackend;p.aiModel=config.aiModel;
+    p.aiEnabled=config.aiEnabled;p.aiBackend=config.aiBackend;p.aiModel=config.aiModel;p.assistantModel=config.assistantModel;
     std::error_code ec;
     if(!config.createStorageIfMissing&&!fs::exists(p.storage.root,ec))p.storageState={false,"Storage root does not exist and create_if_missing is disabled."};
     else p.storageState=rdlit::prepareStorage(p.storage);
@@ -1542,3 +1641,5 @@ std::error_code rootError;
     while(true){std::cout<<g_terminal.paint(Tone::primary,"RDLIT> ")<<std::flush;if(!std::getline(std::cin,line))break;if(line.size()>=3&&static_cast<unsigned char>(line[0])==239&&static_cast<unsigned char>(line[1])==187&&static_cast<unsigned char>(line[2])==191)line.erase(0,3);if(!handleCommand(line,p))break;}
     std::cout<<"\nRDLIT session closed.\n";return 0;
 }
+
+
