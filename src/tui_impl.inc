@@ -431,10 +431,40 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         R"ARTX(   ' '          |    . o                 '._) +  (_.'                    .  +             |           +   .             )ARTX",
         R"ARTX(       . o + .     .     +     +~~   '                   o       +  .          o    .  .     .   o *    *   o  o  . . o)ARTX"
     };
-    // Full-width starfield backdrop using the complete 30-row illustration.
-    const int bannerHeight = std::min(30, std::max(10, height - 19));
-    const int headerHeight = bannerHeight + 4;
-    tuiBox(1, 1, width, headerHeight);
+    // Full-width starfield backdrop: two 15-row panels joined horizontally.
+    tuiBox(1, 1, width, 19);
+    const std::string_view spaceArt[] = {
+        R"ARTX( . . .           o  .          .   . .  +    o   *  '  +   '             .   o        o  o   .  ' * . *       .   .    ')ARTX",
+        R"ARTX(        . .           o  .                    +         .     '  .    .       ':.         *               ')ARTX",
+        R"ARTX(    . o      o  o o .         .:'      .-.          '      .        *   ' . .   '::._   .    * +    .            o +  ')ARTX",
+        R"ARTX( '                        _.::'   \   (   )   ' . .    '         .                '._)           .      .  .  +)ARTX",
+        R"ARTX(          +              (_.'      \   `-'  '       '    + . '         o .               . ':.     .             .  o)ARTX",
+        R"ARTX(' *  . +    .  ' '    '             *          .  .             .-.        '  +    * + *     '::._   .    .  o         .)ARTX",
+        R"ARTX(         +          o    '  '              '        .   '        ) )  .                  *     '._)    .         /)ARTX",
+        R"ARTX(    '      .                  o +       o        .    '     + . '-´     +    +   '  .                     o     /  .   o)ARTX",
+        R"ARTX(      * .    .  .  '  '     *        o       + '          o                +             '        '          ' *     ')ARTX",
+        R"ARTX( '                                        .        *    .    +  .        +      .    + .    .  o     .-.  .       +)ARTX",
+        R"ARTX(    o o   +  '      '    '  * '               .            .       . *      * .    '              . ( (              \)ARTX",
+        R"ARTX( .              |                 '  ':.              .:'              '                  |   .      `-' .  *   +     \)ARTX",
+        R"ARTX(       . . '  --o--        o   *       '::._      _.::'   o '  '     +        .  + * .  --o--    *            '   .    *)ARTX",
+        R"ARTX(   ' '          |    . o                 '._) +  (_.'                    .  +             |           +   .             )ARTX",
+        R"ARTX(       . o + .     .     +     +~~   '                   o       +  .          o    .  .     .   o *    *   o  o  . . o)ARTX",
+        R"ARTX( . . .           o  .          .   . .  +    o   *  '  +   '             .   o        o  o   .  ' * . *       .   .    ')ARTX",
+        R"ARTX(        . .           o  .                    +         .     '  .    .       ':.         *               ')ARTX",
+        R"ARTX(    . o      o  o o .         .:'      .-.          '      .        *   ' . .   '::._   .    * +    .            o +  ')ARTX",
+        R"ARTX( '                        _.::'   \   (   )   ' . .    '         .                '._)           .      .  .  +)ARTX",
+        R"ARTX(          +              (_.'      \   `-'  '       '    + . '         o .               . ':.     .             .  o)ARTX",
+        R"ARTX(' *  . +    .  ' '    '             *          .  .             .-.        '  +    * + *     '::._   .    .  o         .)ARTX",
+        R"ARTX(         +          o    '  '              '        .   '        ) )  .                  *     '._)    .         /)ARTX",
+        R"ARTX(    '      .                  o +       o        .    '     + . '-´     +    +   '  .                     o     /  .   o)ARTX",
+        R"ARTX(      * .    .  .  '  '     *        o       + '          o                +             '        '          ' *     ')ARTX",
+        R"ARTX( '                                        .        *    .    +  .        +      .    + .    .  o     .-.  .       +)ARTX",
+        R"ARTX(    o o   +  '      '    '  * '               .            .       . *      * .    '              . ( (              \)ARTX",
+        R"ARTX( .              |                 '  ':.              .:'              '                  |   .      `-' .  *   +     \)ARTX",
+        R"ARTX(       . . '  --o--        o   *       '::._      _.::'   o '  '     +        .  + * .  --o--    *            '   .    *)ARTX",
+        R"ARTX(   ' '          |    . o                 '._) +  (_.'                    .  +             |           +   .             )ARTX",
+        R"ARTX(       . o + .     .     +     +~~   '                   o       +  .          o    .  .     .   o *    *   o  o  . . o)ARTX"
+    };
     const auto splitArtCells = [](std::string_view line) {
         std::vector<std::string> cells;
         for (std::size_t pos = 0; pos < line.size();) {
@@ -444,35 +474,35 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         }
         return cells;
     };
+    constexpr int bannerHeight = 15;
     const int bannerViewWidth = width - 4;
-    const int firstArtRow = (static_cast<int>(sizeof(spaceArt) / sizeof(spaceArt[0])) - bannerHeight) / 2;
-    std::size_t sourceWidth = 0;
-    for (const auto line : spaceArt)
-        sourceWidth = std::max(sourceWidth, splitArtCells(line).size());
-    const std::size_t sourceOffset = sourceWidth > static_cast<std::size_t>(bannerViewWidth)
-        ? (sourceWidth - static_cast<std::size_t>(bannerViewWidth)) / 2 : 0;
-    const std::size_t sourceVisibleWidth = std::min(sourceWidth, static_cast<std::size_t>(bannerViewWidth));
-    const std::size_t sourceX = sourceWidth < static_cast<std::size_t>(bannerViewWidth)
-        ? (static_cast<std::size_t>(bannerViewWidth) - sourceWidth) / 2 : 0;
     for (int row = 0; row < bannerHeight; ++row) {
-        std::vector<std::string> cells(static_cast<std::size_t>(bannerViewWidth), " ");
-        // Fill only the unused side margins so the sky reaches both frame edges.
-        for (int column = 0; column < bannerViewWidth; ++column) {
-            const unsigned seed = static_cast<unsigned>((column + 11) * 37 + (row + 3) * 19);
-            if (seed % 47u == 0u) cells[static_cast<std::size_t>(column)] = ".";
-            else if (seed % 71u == 0u) cells[static_cast<std::size_t>(column)] = "+";
-            else if (seed % 97u == 0u) cells[static_cast<std::size_t>(column)] = "*";
-        }
-        const auto artCells = splitArtCells(spaceArt[static_cast<std::size_t>(firstArtRow + row)]);
-        const std::size_t copyWidth = std::min(sourceVisibleWidth,
-            artCells.size() > sourceOffset ? artCells.size() - sourceOffset : 0);
-        for (std::size_t column = 0; column < copyWidth; ++column) {
-            const auto& cell = artCells[sourceOffset + column];
-            if (cell != " ")
-                cells[sourceX + column] = cell;
+        auto cells = splitArtCells(spaceArt[static_cast<std::size_t>(row)]);
+        cells.emplace_back("   ");
+        const auto rightCells = splitArtCells(spaceArt[static_cast<std::size_t>(row + bannerHeight)]);
+        cells.insert(cells.end(), rightCells.begin(), rightCells.end());
+
+        // The illustration grows horizontally. Crop only the overflow at the
+        // left/right edges; never stack its two halves or increase header height.
+        std::vector<std::string> visible(static_cast<std::size_t>(bannerViewWidth), " ");
+        if (cells.size() > visible.size()) {
+            const std::size_t offset = (cells.size() - visible.size()) / 2;
+            std::copy_n(cells.begin() + static_cast<std::ptrdiff_t>(offset),
+                        visible.size(), visible.begin());
+        } else {
+            const std::size_t offset = (visible.size() - cells.size()) / 2;
+            std::copy(cells.begin(), cells.end(), visible.begin() + static_cast<std::ptrdiff_t>(offset));
+            // Sparse edge stars keep the sky continuous if a wider console is used.
+            for (std::size_t column = 0; column < visible.size(); ++column) {
+                if (visible[column] != " ") continue;
+                const unsigned seed = static_cast<unsigned>((column + 11) * 37 + (row + 3) * 19);
+                if (seed % 47u == 0u) visible[column] = ".";
+                else if (seed % 71u == 0u) visible[column] = "+";
+                else if (seed % 97u == 0u) visible[column] = "*";
+            }
         }
         std::string skyLine;
-        for (const auto& cell : cells) skyLine += cell;
+        for (const auto& cell : visible) skyLine += cell;
         tuiPut(2 + row, 2, skyLine, bannerViewWidth, Tone::muted);
     }
 
@@ -490,16 +520,16 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     for (std::size_t i = 0; i < sizeof(logo) / sizeof(logo[0]); ++i)
         logoWidth = std::max(logoWidth, tuiColumns(logo[i]));
     const int logoX = std::max(2, 1 + (width - logoWidth) / 2);
-    const int logoY = 2 + (bannerHeight - static_cast<int>(sizeof(logo) / sizeof(logo[0]))) / 2;
+    const int logoY = 5;
     for (std::size_t i = 0; i < sizeof(logo) / sizeof(logo[0]); ++i)
         tuiPut(logoY + static_cast<int>(i), logoX, logo[i], logoWidth, Tone::primary);
 
     const std::string headerStatus = state.notification.empty()
         ? "LOCAL-FIRST WORKSPACE  /  C++20  /  WINDOWS CONSOLE"
         : "NOTICE  /  " + state.notification;
-    tuiPut(headerHeight - 1, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
+    tuiPut(18, 3, headerStatus, width - 6, state.notification.empty() ? Tone::muted : Tone::warning);
 
-    const int contentY = headerHeight + 1;
+    const int contentY = 20;
     const int footerY = height - 3;
     const int contentHeight = footerY - contentY;
     const int leftWidth = std::max(20, std::min(24, width / 6));
