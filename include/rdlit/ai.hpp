@@ -33,6 +33,17 @@ struct AiExtractionResult {
     std::vector<AiReviewItem> review;
 };
 
+struct AiChatTurn {
+    std::string role;
+    std::string content;
+};
+
+struct AiChatResult {
+    bool ok = false;
+    std::string response;
+    std::string error;
+};
+
 struct AiApplyResult {
     bool ok = false;
     bool needsReview = false;
@@ -45,6 +56,12 @@ struct AiApplyResult {
 AiExtractionResult extractFactsWithLocalModel(
     const std::string& originalText,
     const std::string& modelName);
+
+AiChatResult askLocalModel(
+    const std::string& modelName,
+    const std::string& workspaceContext,
+    const std::vector<AiChatTurn>& history,
+    const std::string& userMessage);
 
 AiApplyResult applyVerifiedFacts(
     const std::filesystem::path& personsRoot,
