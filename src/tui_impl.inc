@@ -847,10 +847,10 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         case 1: {
             const auto visible = tuiVisiblePeople(state);
             const int innerWidth = std::max(12, centerWidth - 4);
-            const int nameWidth = std::max(10, innerWidth / 4);
-            const int emailWidth = std::max(10, innerWidth / 4);
+            const int nameWidth = std::max(8, std::min(28, innerWidth / 4));
+            const int emailWidth = std::max(8, std::min(28, innerWidth / 4));
             const int idWidth = std::max(8, std::min(16, innerWidth / 5));
-            const int dateWidth = std::max(8, innerWidth - nameWidth - emailWidth - idWidth - 3);
+            const int dateWidth = std::max(5, innerWidth - nameWidth - emailWidth - idWidth - 3);
             lines = {
                 "CONTACT EXPLORER  /  ADVANCED RECORD TABLE",
                 "F2 filter across name, email, notes and ID. F4 changes sort order.",
@@ -886,11 +886,11 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
         case 2: {
             const auto visible = tuiVisibleInputs(state);
             const int innerWidth = std::max(12, centerWidth - 4);
-            const int idWidth = std::max(12, std::min(20, innerWidth / 3));
-            const int typeWidth = std::max(6, innerWidth / 8);
-            const int stateWidth = std::max(8, innerWidth / 6);
-            const int sizeWidth = 9;
-            const int dateWidth = std::max(8, innerWidth - idWidth - typeWidth - stateWidth - sizeWidth - 4);
+            const int idWidth = std::max(8, std::min(20, innerWidth / 4));
+            const int typeWidth = std::max(4, std::min(10, innerWidth / 10));
+            const int stateWidth = std::max(6, std::min(14, innerWidth / 6));
+            const int sizeWidth = std::max(5, std::min(9, innerWidth / 8));
+            const int dateWidth = std::max(5, innerWidth - idWidth - typeWidth - stateWidth - sizeWidth - 4);
             lines = {
                 "RAW INPUT EXPLORER  /  ADVANCED RECORD TABLE",
                 "F2 filter across ID, type, source, status, date and file.",
