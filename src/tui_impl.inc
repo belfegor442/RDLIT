@@ -2,6 +2,7 @@
 // anonymous namespace; the command handlers and storage APIs remain unchanged.
 struct TuiState {
     int section = 0;
+    int settingsCategory = 0;
     bool workspaceFocus = false;
     bool editingCommand = false;
     bool running = true;
@@ -997,8 +998,8 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             };
             const auto volumeLine = [&volumeBar](int panelWidth, std::string label, std::size_t count) {
                 const int inner = std::max(8, panelWidth - 4);
-                const std::string number = std::to_string(count);
 
+                const std::string number = std::to_string(count);
                 const int cells = std::max(3, std::min(20,
                     inner - static_cast<int>(label.size()) - static_cast<int>(number.size()) - 4));
                 return label + " " + number + " " + volumeBar(count, cells);
@@ -1226,7 +1227,7 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                 "PgUp/PgDn : scroll long dashboards, results and chat history",
                 "Type      : answer the question RDLIT asks in Interview",
                 "Esc       : clear an explorer filter or the command line",
-                "Settings  : E toggle AI, X extraction model, A interview model", "",
+                "Settings  : 1-5 switch categories; P/C edit storage; E/X/A edit AI", "",
                 "RDLIT INTERVIEW", "Open Interview. RDLIT asks who the dossier is about.",
                 "Choose an existing contact by exact name/ID or write: nuevo: Full Name",
                 "RDLIT asks one question at a time and adapts to each answer.",
@@ -1262,20 +1263,64 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             lines.push_back("Answers remain temporary until you choose :finish.");
             break;
         }
-        case 9:
-            lines = {"APPLICATION SETTINGS", "",
-                std::string("AI processing      : ") + (paths.aiEnabled ? "ENABLED" : "DISABLED"),
-                "Backend             : " + paths.aiBackend,
-                "Extraction model    : " + paths.aiModel,
-                "Interview model     : " + paths.assistantModel,
-                "Storage root        : " + pathToUtf8(paths.storage.root), "",
-                "E  Toggle local AI processing",
-                "X  Change extraction model",
-                "A  Change interview model", "",
-                "Changes are written to config/rdlit.toml.",
-                "Storage location can be changed from the Storage section.",
-                "AI requests remain local to the Ollama loopback endpoint."};
+        case 9: {
+            static const char* categories[] = {"GENERAL", "STORAGE", "AI", "PRIVACY", "OFFLINE"};
+            lines = {"SETTINGS  /  " + std::string(categories[state.settingsCategory]),
+                "[1] General   [2] Storage   [3] AI   [4] Privacy   [5] Offline", ""};
+            if (state.settingsCategory == 0) {
+                lines.push_back("APPLICATION");
+                lines.push_back("Name              : RDLIT");
+                lines.push_back("Version           : " + std::string(kVersion));
+                lines.push_back("Configuration     : " + pathToUtf8(paths.configFile));
+                lines.push_back("Interface language: English (the interface is currently English-only).");
+                lines.push_back("");
+                lines.push_back("No startup behavior or theme selector is implemented yet.");
+            } else if (state.settingsCategory == 1) {
+                lines.push_back("FILESYSTEM STORAGE");
+                lines.push_back("Data directory    : " + pathToUtf8(paths.storage.root));
+                lines.push_back("Storage status    : " + std::string(paths.storageState.ok ? "READY" : "UNAVAILABLE"));
+                lines.push_back("Create if missing : " + std::string(paths.createStorageIfMissing ? "YES" : "NO"));
+                lines.push_back("");
+                lines.push_back("P  Change data directory");
+                lines.push_back("C  Toggle automatic directory creation");
+                lines.push_back("");
+                lines.push_back("Changing the directory does not move or delete existing records.");
+            } else if (state.settingsCategory == 2) {
+                lines.push_back("LOCAL AI");
+                lines.push_back("Processing        : " + std::string(paths.aiEnabled ? "ENABLED" : "DISABLED"));
+                lines.push_back("Backend           : " + paths.aiBackend + " (local Ollama only)");
+                lines.push_back("Extraction model  : " + paths.aiModel);
+                lines.push_back("Interview model   : " + paths.assistantModel);
+                lines.push_back("Extractor status  : " + std::string(state.aiReady ? "READY" : "NOT CONNECTED"));
+                lines.push_back("Assistant status  : " + std::string(state.assistantReady ? "READY" : "NOT CONNECTED"));
+                lines.push_back("");
+                lines.push_back("E  Enable / disable local AI");
+                lines.push_back("X  Change extraction model tag");
+                lines.push_back("A  Change interview model tag");
+                lines.push_back("");
+                lines.push_back("Requests use the local Ollama loopback endpoint.");
+            } else if (state.settingsCategory == 3) {
+                lines.push_back("PRIVACY POLICY");
+                lines.push_back("Biometric identity matching       : DISABLED");
+                lines.push_back("Sensitive attribute inference     : DISABLED");
+                lines.push_back("Confirm file attribution          : REQUIRED");
+                lines.push_back("Preserve original files           : ENABLED");
+                lines.push_back("");
+                lines.push_back("These are enforced application policies, not user-editable switches.");
+                lines.push_back("Sensitive input redaction runs before Raw Data is written.");
+            } else {
+                lines.push_back("OFFLINE POLICY");
+                lines.push_back("Network access                    : DISABLED");
+                lines.push_back("Remote model API                  : DISABLED");
+                lines.push_back("Automatic model downloads         : DISABLED");
+                lines.push_back("");
+                lines.push_back("RDLIT is local-first. Ollama must be installed and managed separately.");
+                lines.push_back("These restrictions are enforced by the current application build.");
+            }
+            lines.push_back("");
+            lines.push_back("Changes are saved to config/rdlit.toml where the setting is editable.");
             break;
+        }
         case 10:
             lines = {"EXIT RDLIT", "Press Enter to close the terminal session.", "", "No data is deleted when the application exits."};
             break;
@@ -1462,6 +1507,64 @@ bool tuiSaveAiSettings(const RuntimePaths& paths, bool enabled,
     if (!assistantFound) lines.emplace_back("assistant_model = \"" + assistantModel + "\"");
     if (!enabledFound) lines.emplace_back(std::string("enabled = ") + (enabled ? "true" : "false"));
     const fs::path temporary = paths.configFile.parent_path() / "rdlit.toml.settings.tmp";
+    {
+        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+        if (!output) return false;
+        for (const auto& line : lines) output << line << "\n";
+        output.flush();
+        if (!output) { output.close(); std::error_code ignored; fs::remove(temporary, ignored); return false; }
+    }
+#ifdef _WIN32
+    if (!MoveFileExW(temporary.c_str(), paths.configFile.c_str(),
+        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        std::error_code ignored; fs::remove(temporary, ignored); return false;
+    }
+#else
+    std::error_code ec;
+    fs::rename(temporary, paths.configFile, ec);
+    if (ec) { fs::remove(temporary, ec); return false; }
+#endif
+    return true;
+}
+
+bool tuiSaveStoragePolicy(const RuntimePaths& paths, bool createIfMissing) {
+    std::vector<std::string> lines;
+    {
+        std::ifstream input(paths.configFile, std::ios::binary);
+        if (!input) return false;
+        std::string line;
+        while (std::getline(input, line)) lines.push_back(line);
+        if (input.bad()) return false;
+    }
+    bool inStorage = false, sectionFound = false, settingFound = false;
+    std::size_t sectionEnd = lines.size();
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const std::string clean = trim(lines[i]);
+        if (clean.size() >= 2 && clean.front() == '[' && clean.back() == ']') {
+            if (inStorage) { sectionEnd = i; break; }
+            inStorage = trim(clean.substr(1, clean.size() - 2)) == "storage";
+            sectionFound = sectionFound || inStorage;
+            continue;
+        }
+        if (!inStorage) continue;
+        const auto equals = clean.find('=');
+        if (equals != std::string::npos && trim(clean.substr(0, equals)) == "create_if_missing") {
+            lines[i] = std::string("create_if_missing = ") + (createIfMissing ? "true" : "false");
+            settingFound = true;
+            break;
+        }
+    }
+    if (!settingFound) {
+        if (!sectionFound) {
+            lines.emplace_back();
+            lines.emplace_back("[storage]");
+            lines.emplace_back(std::string("create_if_missing = ") + (createIfMissing ? "true" : "false"));
+        } else {
+            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(sectionEnd),
+                std::string("create_if_missing = ") + (createIfMissing ? "true" : "false"));
+        }
+    }
+    const fs::path temporary = paths.configFile.parent_path() / "rdlit.toml.storage.tmp";
     {
         std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
         if (!output) return false;
@@ -1848,42 +1951,77 @@ void runTerminalUi(RuntimePaths& paths) {
             continue;
         }
         if (key == 3) { state.running = false; continue; } // Ctrl+C
-        if (state.section == 9 && !state.editingCommand &&
-            (key == 'e' || key == 'E' || key == 'x' || key == 'X' ||
-             key == 'a' || key == 'A')) {
-            bool enabled = paths.aiEnabled;
-            std::string extractionModel = paths.aiModel;
-            std::string assistantModel = paths.assistantModel;
-            if (key == 'e' || key == 'E') {
-                enabled = !enabled;
-            } else {
-                const bool editingExtractor = key == 'x' || key == 'X';
-                const std::string value = trim(tuiPrompt(
-                    editingExtractor ? "Extraction model name: " : "Interview model name: "));
+        if (state.section == 9 && !state.editingCommand) {
+            if (key >= '1' && key <= '5') {
+                state.settingsCategory = static_cast<int>(key - '1');
+                state.resultScroll = 0;
+                continue;
+            }
+            if (state.settingsCategory == 1 && (key == 'p' || key == 'P')) {
+                const std::string value = trim(tuiPrompt("New data directory: "));
                 if (value.empty()) continue;
-                const bool validModelTag = !value.empty() && value.size() <= 160 &&
-                    std::all_of(value.begin(), value.end(), [](unsigned char ch) {
-                        return std::isalnum(ch) != 0 || ch == '_' || ch == '-' ||
-                            ch == '.' || ch == ':' || ch == '/';
-                    });
-                if (!validModelTag) {
-                    state.notification = "Invalid model tag; use letters, numbers, . _ - : /";
+                if (value.find('"') != std::string::npos ||
+                    value.find_first_of("\\r\\n") != std::string::npos) {
+                    state.notification = "Invalid directory path";
                     continue;
                 }
-                if (editingExtractor) extractionModel = value;
-                else assistantModel = value;
+                tuiRunCommand(state, paths, ":storage set \"" + value + "\"");
+                continue;
             }
-            if (tuiSaveAiSettings(paths, enabled, extractionModel, assistantModel)) {
-                paths.aiEnabled = enabled;
-                paths.aiBackend = "ollama";
-                paths.aiModel = extractionModel;
-                paths.assistantModel = assistantModel;
-                state.notification = "Settings saved";
-                tuiRefresh(state, paths);
-            } else {
-                state.notification = "Could not save settings";
+            if (state.settingsCategory == 1 && (key == 'c' || key == 'C')) {
+                const bool next = !paths.createStorageIfMissing;
+                rdlit::StorageResult prepared = paths.storageState;
+                if (next && !paths.storageState.ok) prepared = rdlit::prepareStorage(paths.storage);
+                if (next && !prepared.ok) {
+                    state.notification = "Storage directory could not be prepared";
+                } else if (tuiSaveStoragePolicy(paths, next)) {
+                    paths.createStorageIfMissing = next;
+                    if (next) paths.storageState = prepared;
+                    state.notification = "Storage settings saved";
+                    tuiRefresh(state, paths);
+                } else {
+                    state.notification = "Could not save storage settings";
+                }
+                continue;
             }
-            continue;
+            if (state.settingsCategory == 2 &&
+                (key == 'e' || key == 'E' || key == 'x' || key == 'X' ||
+                 key == 'a' || key == 'A')) {
+                bool enabled = paths.aiEnabled;
+                std::string extractionModel = paths.aiModel;
+                std::string assistantModel = paths.assistantModel;
+                if (key == 'e' || key == 'E') {
+                    enabled = !enabled;
+                } else {
+                    const bool editingExtractor = key == 'x' || key == 'X';
+                    const std::string value = trim(tuiPrompt(
+                        editingExtractor ? "Extraction model name: " : "Interview model name: "));
+                    if (value.empty()) continue;
+                    const bool validModelTag = value.size() <= 160 &&
+                        std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+
+                            return std::isalnum(ch) != 0 || ch == '_' || ch == '-' ||
+                                ch == '.' || ch == ':' || ch == '/';
+                        });
+                    if (!validModelTag) {
+                        state.notification = "Invalid model tag; use letters, numbers, . _ - : /";
+                        continue;
+                    }
+                    if (editingExtractor) extractionModel = value;
+                    else assistantModel = value;
+                }
+                if (tuiSaveAiSettings(paths, enabled, extractionModel, assistantModel)) {
+                    paths.aiEnabled = enabled;
+                    paths.aiBackend = "ollama";
+                    paths.aiModel = extractionModel;
+                    paths.assistantModel = assistantModel;
+                    state.notification = "AI settings saved";
+                    tuiRefresh(state, paths);
+                } else {
+                    state.notification = "Could not save AI settings";
+                }
+                continue;
+            }
         }
         if (key >= 32 && key <= 0xFFFF) {
             if (!state.editingCommand) {
