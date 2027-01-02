@@ -95,6 +95,7 @@ struct RuntimePaths {
     rdlit::StorageLayout storage;
     rdlit::StorageResult storageState;
     bool aiEnabled = false;
+    bool createStorageIfMissing = true;
     std::string aiBackend = "disabled";
     std::string aiModel = "rdlit-extractor:0.1.7";
     std::string assistantModel = "qwen3:4b-instruct-2507-q4_K_M";
@@ -997,4 +998,597 @@ bool selfTest(const RuntimePaths& p) {
                     if(legacyError||!legacyManifest) privacyValid=false;
                     if(privacyValid) {
                         const auto legacyRead=rdlit::readRawInput(inbox,legacyId);
+
                         privacyValid=legacyRead.ok&&legacyRead.record.id==legacyId&&
+                            legacyRead.originalText==sanitizedRead.originalText&&
+                            legacyRead.contextText==sanitizedRead.contextText;
+                    }
+                }
+                std::error_code cleanupError;
+                fs::remove_all(legacyDir,cleanupError);
+            }
+            if(!privacyValid) {
+                std::cerr<<"FAIL: pre-persistence secret redaction or V1 manifest compatibility\n";
+                ok=false;
+            } else {
+                std::cout<<"PASS: Raw Data redaction before disk write + sanitized SHA-256 + legacy V1 manifest compatibility\n";
+            }
+            std::string rawError;
+            const auto rawList=rdlit::listRawInputs(inbox,rawError);
+            if(!rawError.empty() || rawList.size()!=2 ||
+               std::none_of(rawList.begin(),rawList.end(),[&](const rdlit::RawInputRecord& record){return record.id==captured.record.id;}) ||
+               std::none_of(rawList.begin(),rawList.end(),[&](const rdlit::RawInputRecord& record){return record.id==sanitized.record.id;})) {
+                std::cerr<<"FAIL: raw input listing: "<<rawError<<"\n";
+                ok=false;
+            }
+
+            // Introduction-only contacts must retain provenance even with zero facts.
+            {
+                const auto introRoot = testRoot / "Introduction Provenance";
+                const auto introInbox = introRoot / "Raw Data" / "Inbox";
+                const auto introPersons = introRoot / "Personas";
+                const std::string introText = "He conocido a IntroOnly Synthetic";
+                const auto introRaw = rdlit::captureRawText(introInbox, introText);
+                bool introValid = introRaw.ok;
+                if (introValid) {
+                    rdlit::AiExtractionResult introProposal;
+                    introProposal.ok = true;
+                    introProposal.persons.push_back({"IntroOnly Synthetic", introText});
+                    const auto appliedIntro = rdlit::applyVerifiedFacts(
+                        introPersons, introRoot / "Review", introRaw.record.id,
+                        introRaw.record.originalSha256, introProposal);
+                    std::string introError;
+                    const auto introPeople = rdlit::listPeople(introPersons, introError);
+                    introValid = appliedIntro.ok && !appliedIntro.needsReview &&
+                        appliedIntro.profilesCreated == 1 && appliedIntro.factsAdded == 0 &&
+                        introPeople.size() == 1 && introError.empty();
+
+                    if (introValid) {
+                        const auto directory = rdlit::personDirectoryPath(introPersons, introPeople.front().id);
+                        const auto sourceFile = directory / "sources" / (introRaw.record.id + ".txt");
+                        std::ifstream sourceInput(sourceFile, std::ios::binary);
+                        const std::string sourceRecord(
+                            (std::istreambuf_iterator<char>(sourceInput)), std::istreambuf_iterator<char>());
+                        std::ifstream profileInput(directory / "profile.txt", std::ios::binary);
+                        const std::string rendered(
+                            (std::istreambuf_iterator<char>(profileInput)), std::istreambuf_iterator<char>());
+                        const auto metadata = rdlit::readPerson(introPersons, introPeople.front().id);
+
+                        std::string decodedEvidence;
+                        std::string evidenceHex;
+                        std::istringstream sourceLines(sourceRecord);
+                        std::string sourceLine;
+                        while (std::getline(sourceLines, sourceLine)) {
+                            if (sourceLine.rfind("evidence_hex=", 0) == 0)
+                                evidenceHex = sourceLine.substr(13);
+                        }
+                        const bool evidenceValid = decodeHex(evidenceHex, decodedEvidence) &&
+                            decodedEvidence == introText;
+                        const bool sourceValid = !sourceInput.bad() &&
+                            sourceRecord.find("RDLIT_PROFILE_SOURCE_V1\n") == 0 &&
+                            sourceRecord.find("source_type=contact_introduction\n") != std::string::npos &&
+                            sourceRecord.find("raw_input_id=" + introRaw.record.id + "\n") != std::string::npos &&
+                            sourceRecord.find("source_sha256=" + introRaw.record.originalSha256 + "\n") != std::string::npos &&
+                            evidenceValid && metadata.ok && metadata.person.notes.empty() &&
+                            rendered == "Full Name: IntroOnly Synthetic\n";
+
+                        const auto replay = rdlit::applyVerifiedFacts(
+                            introPersons, introRoot / "Review", introRaw.record.id,
+                            introRaw.record.originalSha256, introProposal);
+                        std::size_t sourceCount = 0;
+                        std::error_code countEc;
+                        const auto sourceDirectory = directory / "sources";
+                        if (fs::is_directory(sourceDirectory, countEc) && !countEc) {
+                            for (fs::directory_iterator it(sourceDirectory, countEc), end;
+                                 it != end && !countEc; it.increment(countEc)) {
+                                if (it->is_regular_file(countEc) && !countEc) ++sourceCount;
+                                countEc.clear();
+                            }
+                        }
+                        std::ifstream replayedInput(directory / "profile.txt", std::ios::binary);
+                        const std::string replayed(
+                            (std::istreambuf_iterator<char>(replayedInput)), std::istreambuf_iterator<char>());
+                        introValid = sourceValid && replay.ok && !replay.needsReview &&
+                            sourceCount == 1 && !countEc &&
+                            replayed == "Full Name: IntroOnly Synthetic\n";
+                    }
+                }
+
+                if (!introValid) {
+                    std::cerr << "FAIL: introduction-only profile lost or corrupted its Raw Data provenance link\n";
+                    ok = false;
+                } else {
+                    std::cout << "PASS: introduction-only provenance (dedicated link, empty user notes, evidence, idempotent replay)\n";
+                }
+            }
+            // Structured dossier persistence regression: all supported attribute
+            // families must survive storage, aggregation, duplicate replay and conflict.
+            if(ok) {
+                const auto dossierPersons=testRoot/"Dossier Integration"/"Personas";
+                const auto dossierReview=testRoot/"Dossier Integration"/"Review";
+                rdlit::AiExtractionResult dossierProposal;
+                dossierProposal.ok=true;
+                dossierProposal.persons.push_back({
+                    "Dossier Synthetic","He conocido a Dossier Synthetic"});
+                dossierProposal.facts={
+                    {"Dossier Synthetic","birth_date","2002-03-14","Dossier Synthetic nacio el 2002-03-14"},
+                    {"Dossier Synthetic","age","67","Dossier Synthetic tiene 67 años"},
+                    {"Dossier Synthetic","origin_country","Espana","Dossier Synthetic es de Espana"},
+                    {"Dossier Synthetic","phone","+34 600 000 001","Dossier Synthetic telefono +34 600 000 001"},
+                    {"Dossier Synthetic","email","dossier@example.invalid","Dossier Synthetic usa dossier@example.invalid"},
+                    {"Dossier Synthetic","instagram","@dossier.synthetic","Dossier Synthetic usa @dossier.synthetic"},
+                    {"Dossier Synthetic","personality_traits","organizado","Dossier Synthetic es organizado"},
+                    {"Dossier Synthetic","hobbies","ajedrez","Dossier Synthetic disfruta del ajedrez"},
+                    {"Dossier Synthetic","hobbies","ciclismo","Dossier Synthetic disfruta del ciclismo"},
+                    {"Dossier Synthetic","friend_relationship","amigo de Alex","Dossier Synthetic es amigo de Alex"},
+                    {"Dossier Synthetic","preferences","cafe sin azucar","Dossier Synthetic prefiere cafe sin azucar"},
+                    {"Dossier Synthetic","radio_license_class","clase A","Dossier Synthetic tiene licencia de radioaficionado de clase A"}
+                };
+                const auto stored=rdlit::applyVerifiedFacts(
+                    dossierPersons,dossierReview,captured.record.id,
+                    captured.record.originalSha256,dossierProposal);
+                std::string dossierError;
+                const auto dossierPeople=rdlit::listPeople(dossierPersons,dossierError);
+                bool dossierValid=stored.ok&&!stored.needsReview&&
+                    stored.profilesCreated==1&&stored.factsAdded==12&&
+                    dossierPeople.size()==1&&dossierError.empty();
+                if(dossierValid) {
+                    const auto directory=rdlit::personDirectoryPath(
+                        dossierPersons,dossierPeople.front().id);
+                    const fs::path renderedPath=directory/"dossier.txt";
+                    const fs::path templatePath=directory/"dossier.template.txt";
+                    std::ifstream renderedFile(renderedPath,std::ios::binary);
+                    const std::string rendered(
+                        (std::istreambuf_iterator<char>(renderedFile)),
+                        std::istreambuf_iterator<char>());
+                    renderedFile.close();
+                    dossierValid=rendered.rfind("Full Name: Dossier Synthetic\n",0)==0&&
+                        rendered.find("Age: 67\n")!=std::string::npos&&
+                        rendered.find("Birth Date: 2002-03-14\n")!=std::string::npos&&
+                        rendered.find("Phone: +34 600 000 001\n")!=std::string::npos&&
+                        rendered.find("Email: dossier@example.invalid\n")!=std::string::npos&&
+                        rendered.find("Instagram: @dossier.synthetic\n")!=std::string::npos&&
+                        rendered.find("Personality Traits: organizado\n")!=std::string::npos&&
+                        rendered.find("Hobbies: ajedrez | ciclismo\n")!=std::string::npos&&
+                        rendered.find("Friend Relationship: amigo de Alex\n")!=std::string::npos&&
+                        rendered.find("Preferences: cafe sin azucar\n")!=std::string::npos&&
+                        rendered.find("Radio License Class: clase A\n")!=std::string::npos&&
+                        rendered.find("source_events") == std::string::npos&&
+                        rendered.find("[IDENTITY]") == std::string::npos&&
+                        !fs::exists(templatePath);
+                    const auto replay=rdlit::applyVerifiedFacts(
+                        dossierPersons,dossierReview,captured.record.id,
+                        captured.record.originalSha256,dossierProposal);
+                    dossierValid=dossierValid&&replay.ok&&!replay.needsReview&&
+                        replay.factsAdded==0&&replay.factsUnchanged==12;
+                    // Dynamic field identifiers must be accepted when safe and rejected before they can become filesystem paths.
+                    const auto invalidRaw=rdlit::captureRawText(
+                        inbox,"Dossier Synthetic supplied an invalid dynamic field identifier.");
+                    if(!invalidRaw.ok) dossierValid=false;
+                    else {
+                        rdlit::AiExtractionResult invalidField;
+                        invalidField.ok=true;
+                        invalidField.facts.push_back({
+                            "Dossier Synthetic","../../../../outside_probe","escaped",
+                            "Dossier Synthetic supplied an invalid dynamic field identifier"});
+                        const auto rejected=rdlit::applyVerifiedFacts(
+                            dossierPersons,dossierReview,invalidRaw.record.id,
+                            invalidRaw.record.originalSha256,invalidField);
+                        const auto escapedFile=testRoot/"outside_probe.txt";
+                        dossierValid=dossierValid&&rejected.ok&&rejected.needsReview&&
+                            !fs::exists(escapedFile);
+                    }
+                    const auto ageRaw=rdlit::captureRawText(
+                        inbox,"Dossier Synthetic nació el 14 de marzo de 2002.");
+                    if(!ageRaw.ok) dossierValid=false;
+                    else {
+                        rdlit::AiExtractionResult derivedAge;
+                        derivedAge.ok=true;
+                        derivedAge.facts.push_back({
+                            "Dossier Synthetic","age","24 años",
+                            "Dossier Synthetic nació el 14 de marzo de 2002"});
+                        const auto rejectedAge=rdlit::applyVerifiedFacts(
+                            dossierPersons,dossierReview,ageRaw.record.id,
+                            ageRaw.record.originalSha256,derivedAge);
+                        std::ifstream ageFile(
+                            rdlit::personDirectoryPath(dossierPersons,dossierPeople.front().id)/"facts"/"age.txt",
+                            std::ios::binary);
+                        const std::string ageRecord(
+                            (std::istreambuf_iterator<char>(ageFile)),
+                            std::istreambuf_iterator<char>());
+                        dossierValid=dossierValid&&rejectedAge.ok&&rejectedAge.needsReview&&
+                            ageRecord.find("value=67\n")!=std::string::npos;
+                    }
+                    const auto changedRaw=rdlit::captureRawText(
+                        inbox,"Dossier Synthetic cambio su telefono a +34 600 000 002");
+                    if(!changedRaw.ok) dossierValid=false;
+                    else {
+                        rdlit::AiExtractionResult conflict;
+                        conflict.ok=true;
+                        conflict.facts.push_back({
+                            "Dossier Synthetic","phone","+34 600 000 002",
+                            "Dossier Synthetic cambio su telefono a +34 600 000 002"});
+                        const auto conflicted=rdlit::applyVerifiedFacts(
+                            dossierPersons,dossierReview,changedRaw.record.id,
+                            changedRaw.record.originalSha256,conflict);
+                        std::ifstream afterFile(renderedPath,std::ios::binary);
+                        const std::string after(
+                            (std::istreambuf_iterator<char>(afterFile)),
+                            std::istreambuf_iterator<char>());
+                        dossierValid=dossierValid&&conflicted.ok&&conflicted.needsReview&&
+                            after.find("Phone: +34 600 000 001")!=std::string::npos&&
+                            after.find("+34 600 000 002")==std::string::npos;
+                    }
+                }
+                if(!dossierValid) {
+                    std::cerr<<"FAIL: structured dossier persistence/aggregation/replay/conflict test";
+                    if(!dossierError.empty()) std::cerr<<": "<<dossierError;
+                    std::cerr<<"\n";
+                    ok=false;
+                } else {
+                    std::cout<<"PASS: plain-list dossier persistence (12 facts, open attributes, explicit-age grounding, derived-age rejection, path safety, multi-value merge, duplicate replay, scalar conflict preservation)\n";
+                }
+            }
+            // 100-person filesystem scale regression: create complete dossiers
+            // through the production persistence API without invoking the LLM.
+            {
+                const auto scalePersons=testRoot/"100 Person Scale"/"Personas";
+                const auto scaleReview=testRoot/"100 Person Scale"/"Review";
+                const std::vector<std::string> firstNames={
+                    "ScaleA","ScaleB","ScaleC","ScaleD","ScaleE",
+                    "ScaleF","ScaleG","ScaleH","ScaleI","ScaleJ"
+                };
+                const std::vector<std::string> lastNames={
+                    "Abarca","Acosta","Benitez","Calderon","Delgado",
+                    "Esteban","Fuentes","Garcia","Herrera","Iglesias"
+                };
+                std::vector<std::string> scaleIds;
+                bool scaleValid=true;
+                std::size_t scaleFacts=0;
+                for(const auto& first:firstNames) {
+                    for(const auto& last:lastNames) {
+                        const std::string name=first+" "+last;
+                        const std::string digits=std::to_string(600000000+scaleIds.size()+1);
+                        const std::string phone="+34 "+digits;
+                        const std::string email="scale"+std::to_string(scaleIds.size()+1)+"@example.invalid";
+                        const std::string source=
+                            "He conocido a "+name+". "+
+                            name+" nacio el 1998-02-17; "+
+                            name+" es de Espana; "+
+                            name+" telefono "+phone+"; "+
+                            name+" email "+email+"; "+
+                            name+" disfruta de ciclismo.";
+                        const auto raw=rdlit::captureRawText(inbox,source);
+                        if(!raw.ok) {scaleValid=false;break;}
+
+                        rdlit::AiExtractionResult proposal;
+                        proposal.ok=true;
+                        proposal.persons.push_back({name,"He conocido a "+name});
+                        proposal.facts={
+                            {name,"birth_date","1998-02-17",source},
+                            {name,"origin_country","Espana",source},
+                            {name,"phone",phone,source},
+                            {name,"email",email,source},
+                            {name,"hobbies","ciclismo",source}
+                        };
+                        const auto applied=rdlit::applyVerifiedFacts(
+                            scalePersons,scaleReview,raw.record.id,
+                            raw.record.originalSha256,proposal);
+                        if(!applied.ok||applied.needsReview||
+                           applied.profilesCreated!=1||applied.factsAdded!=5) {
+                            scaleValid=false;
+                            break;
+                        }
+                        scaleIds.push_back(name);
+                        scaleFacts+=applied.factsAdded;
+                    }
+                    if(!scaleValid) break;
+                }
+
+                std::string scaleError;
+                const auto scalePeople=rdlit::listPeople(scalePersons,scaleError);
+                if(!scaleError.empty()||scalePeople.size()!=100||
+                   scaleIds.size()!=100||scaleFacts!=500) scaleValid=false;
+
+                if(scaleValid) {
+                    for(const auto& person:scalePeople) {
+                        const auto dir=rdlit::personDirectoryPath(scalePersons,person.id);
+                        const auto profile=dir/"profile.txt";
+                        const auto templ=dir/"dossier.template.txt";
+                        const auto meta=dir/"profile.meta.txt";
+                        std::ifstream profileFile(profile,std::ios::binary);
+                        std::string rendered(
+                            (std::istreambuf_iterator<char>(profileFile)),
+                            std::istreambuf_iterator<char>());
+                        if(profileFile.bad()||fs::exists(templ)||!fs::exists(meta)||
+                           rendered.rfind("Full Name: "+person.name+"\n",0)!=0||
+                           rendered.find("Birth Date: 1998-02-17")==std::string::npos||
+                           rendered.find("Phone: +34 600000") == std::string::npos||
+                           rendered.find("Hobbies: ciclismo")==std::string::npos||
+                           rendered.find("source_events")!=std::string::npos) {
+                            scaleValid=false;
+                            break;
+                        }
+                    }
+                }
+                if(!scaleValid) {
+                    std::cerr<<"FAIL: 100-person filesystem scale test (profiles="<<scalePeople.size()
+                             <<", facts="<<scaleFacts<<", ids="<<scaleIds.size()<<")\n";
+                    ok=false;
+                } else {
+                    std::cout<<"PASS: 100-person filesystem scale (100 profiles, 500 facts, 100 Raw Data sources, 100 rendered dossiers)\n";
+                }
+            }
+            // AI proposals must never create parallel profile records when
+            // no uniquely matched existing contact is available.
+            {
+                const auto guardedPersons = testRoot/"AI Guard"/"Personas";
+                const auto guardedReview = testRoot/"AI Guard"/"Review";
+                rdlit::AiExtractionResult proposal;
+                proposal.ok = true;
+                proposal.persons.push_back({"Synthetic Contact", "Synthetic Contact"});
+                proposal.facts.push_back({
+                    "Synthetic Contact", "origin_country", "Spain",
+                    "Synthetic Contact is from Spain"});
+                const auto applied = rdlit::applyVerifiedFacts(
+                    guardedPersons, guardedReview, captured.record.id,
+                    captured.record.originalSha256, proposal);
+                const bool noProfilesCreated =
+                    !fs::exists(guardedPersons) ||
+                    fs::is_empty(guardedPersons, ec);
+                if(!applied.ok || !applied.needsReview ||
+                   applied.profilesCreated != 0 || !noProfilesCreated) {
+                    std::cerr<<"FAIL: unmatched AI proposal created or changed a contact profile\n";
+                    ok=false;
+                }
+            }
+
+            const auto introduced=rdlit::findExplicitContactIntroductions("He conocido a Maria");
+            const auto negated=rdlit::findExplicitContactIntroductions("No he conocido a Maria.");
+            const auto questioned=rdlit::findExplicitContactIntroductions("He conocido a Maria?");
+            const auto quoted=rdlit::findExplicitContactIntroductions("\"He conocido a Maria\"");
+            if(introduced.size()!=1||introduced.front().name!="Maria"||
+               introduced.front().evidence!="He conocido a Maria"||
+               !negated.empty()||!questioned.empty()||!quoted.empty()) {
+                std::cerr<<"FAIL: explicit contact introduction safety boundaries\n";
+                ok=false;
+            }
+            // High-volume deterministic introduction stress: casing variants
+            // must survive, while negated/questioned/quoted mentions stay out.
+            {
+                std::size_t accepted=0, rejected=0;
+                for(int i=0;i<1000;++i) {
+                    const std::string name=(i%5==0?"maria":i%5==1?"MARIA":i%5==2?"José":i%5==3?"ana-maria":"o'connor");
+                    const std::string trigger=(i%6==0?"he conocido a ":
+                        i%6==1?"acabo de conocer a ":i%6==2?"conoci a ":
+                        i%6==3?"conocí a ":i%6==4?"me han presentado a ":
+                        "me presentaron a ");
+                    const std::string evidence=trigger+name;
+                    const auto found=rdlit::findExplicitContactIntroductions(evidence);
+                    if(found.size()==1&&found.front().name==name&&
+                       found.front().evidence==evidence) ++accepted;
+                }
+                for(int i=0;i<500;++i) {
+                    const std::string name=(i%5==0?"maria":i%5==1?"MARIA":i%5==2?"José":i%5==3?"ana-maria":"o'connor");
+                    const auto neg=rdlit::findExplicitContactIntroductions(
+                        "no he conocido a "+name);
+                    const auto q=rdlit::findExplicitContactIntroductions(
+                        "he conocido a "+name+"?");
+                    const auto quote=rdlit::findExplicitContactIntroductions(
+                        "\"he conocido a "+name+"\"");
+                    if(neg.empty()&&q.empty()&&quote.empty()) ++rejected;
+                }
+                if(accepted!=1000||rejected!=500) {
+                    std::cerr<<"FAIL: introduction stress (accepted="<<accepted
+                             <<"/1000, safety rejects="<<rejected<<"/500)\n";
+                    ok=false;
+                } else {
+                    std::cout<<"PASS: introduction stress (1000 lowercase positives; 1500 safety negatives)\n";
+                }
+            }
+            {
+                const auto introPersons=testRoot/"AI Introduction"/"Personas";
+                const auto introReview=testRoot/"AI Introduction"/"Review";
+                rdlit::AiExtractionResult proposal;
+                proposal.ok=true;
+                proposal.persons.push_back({"Synthetic Contact","He conocido a Synthetic Contact"});
+                const auto first=rdlit::applyVerifiedFacts(introPersons,introReview,
+                    captured.record.id,captured.record.originalSha256,proposal);
+                std::string introError;
+                const auto firstPeople=rdlit::listPeople(introPersons,introError);
+                const auto second=rdlit::applyVerifiedFacts(introPersons,introReview,
+                    captured.record.id,captured.record.originalSha256,proposal);
+                const auto secondPeople=rdlit::listPeople(introPersons,introError);
+                if(!first.ok||first.needsReview||first.profilesCreated!=1||
+                   firstPeople.size()!=1||firstPeople.front().name!="Synthetic Contact"||
+                   !second.ok||second.needsReview||second.profilesCreated!=0||
+                   secondPeople.size()!=1||!introError.empty()) {
+                    std::cerr<<"FAIL: explicit introduction contact creation/idempotency\n";
+                    ok=false;
+                }
+            }
+
+            {
+                const auto introPersons=testRoot/"AI Introduction"/"Personas";
+                const auto introReview=testRoot/"AI Introduction"/"Review";
+                std::string introError;
+                const auto incidentalRaw=rdlit::captureRawText(
+                    inbox,"I mentioned Synthetic Mention.");
+                if(!incidentalRaw.ok) {
+                    std::cerr<<"FAIL: create incidental-mention review fixture\n";
+                    ok=false;
+                } else {
+                    rdlit::AiExtractionResult incidental;
+                    incidental.ok=true;
+                    incidental.persons.push_back({
+                        "Synthetic Mention","Synthetic Mention"});
+                    const auto applied=rdlit::applyVerifiedFacts(
+                        introPersons,introReview,incidentalRaw.record.id,
+                        incidentalRaw.record.originalSha256,incidental);
+                    const auto peopleAfter=rdlit::listPeople(introPersons,introError);
+                    std::ifstream reviewFile(
+                        introReview/(incidentalRaw.record.id+".txt"),std::ios::binary);
+                    const std::string reviewText(
+                        (std::istreambuf_iterator<char>(reviewFile)),
+                        std::istreambuf_iterator<char>());
+                    if(!applied.ok||!applied.needsReview||
+                       applied.profilesCreated!=0||peopleAfter.size()!=1||
+                       reviewText.find(
+                         "evidence_hex=53796e746865746963204d656e74696f6e")==std::string::npos||
+                       !introError.empty()) {
+                        std::cerr<<"FAIL: incidental mention must be reviewed with exact evidence\n";
+                        ok=false;
+                    }
+                }
+            }
+
+            // Strict ISO date recognition is deterministic and model-independent.
+            const auto strictIso = rdlit::normalizeBirthDateEvidence(
+                "Synthetic ISO Contact nació el 2012-04-05.");
+            const auto malformedIso = rdlit::normalizeBirthDateEvidence(
+                "Synthetic ISO Contact nació el 2012-4-5.");
+            const auto impossibleIso = rdlit::normalizeBirthDateEvidence(
+                "Synthetic ISO Contact nació el 2012-02-30.");
+            const auto embeddedIso = rdlit::normalizeBirthDateEvidence(
+                "Synthetic ISO Contact nació el 20120-04-05.");
+            const auto suffixedIso = rdlit::normalizeBirthDateEvidence(
+                "Synthetic ISO Contact nació el 2012-04-050.");
+            const auto multipleIso = rdlit::normalizeBirthDateEvidence(
+                "Synthetic ISO Contact nació el 2012-04-05 y también el 2013-04-05.");
+            const auto adjacentPrefix = rdlit::normalizeBirthDateEvidence(
+                "Synthetic ISO Contact nació en ref2012-04-05.");
+            const auto adjacentSuffix = rdlit::normalizeBirthDateEvidence(
+                "Synthetic ISO Contact nació el 2012-04-05x.");
+            if(!strictIso || *strictIso != "2012-04-05" ||
+               malformedIso || impossibleIso || embeddedIso || suffixedIso ||
+               multipleIso || adjacentPrefix || adjacentSuffix) {
+                std::cerr<<"FAIL: strict ISO birth-date normalization boundaries"<<'\n';
+                ok=false;
+            }
+            {
+                std::fstream corrupt(inbox/captured.record.id/"original.txt",
+                    std::ios::binary|std::ios::in|std::ios::out);
+                corrupt.seekp(0);
+                corrupt.put('!');
+                corrupt.flush();
+                if(!corrupt) { std::cerr<<"FAIL: corruption fixture\n"; ok=false; }
+            }
+            const auto rejected=rdlit::readRawInput(inbox,captured.record.id);
+            if(rejected.ok || rejected.message.find("SHA-256")==std::string::npos) {
+                std::cerr<<"FAIL: corrupted raw original was not rejected\n";
+                ok=false;
+            }
+        }
+        const auto empty=rdlit::captureRawText(inbox,"");
+        if(empty.ok) {
+            std::cerr<<"FAIL: empty raw input should not be committed\n";
+            ok=false;
+        }
+    }
+    fs::remove_all(testRoot,ec);if(ec){std::cerr<<"FAIL: test cleanup: "<<ec.message()<<"\n";ok=false;}
+    if(ok)std::cout<<"SELF-TEST PASSED: contacts + raw capture + context separation + SHA-256 integrity rejection.\n";
+    return ok;
+}
+void printDeliverySummary(const std::string& input) {
+    bool valid = false;
+    const auto args = tokenize(input, valid);
+    if (!valid || args.size() != 7 || lower(args[0]) != ":delivery") {
+        std::cout << "\n[ERROR] Syntax: :delivery <values-edited> <values-added> <values-removed> <documents-edited> <documents-added> <documents-removed>\n\n";
+        return;
+    }
+    unsigned long long counts[6]{};
+    for (std::size_t i = 0; i < 6; ++i) {
+        const auto& token = args[i + 1];
+        if (token.empty() || token.front() == '-') {
+            std::cout << "\n[ERROR] Delivery counters must be non-negative integers.\n\n";
+            return;
+        }
+        const auto parsed = std::from_chars(token.data(), token.data() + token.size(), counts[i]);
+        if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size()) {
+            std::cout << "\n[ERROR] Invalid delivery counter: " << token << "\n\n";
+            return;
+        }
+    }
+    std::cout << "\n" << g_terminal.paint(Tone::accent, "DELIVERY SUMMARY") << "\n"
+              << g_terminal.paint(Tone::primary, "  VALUES") << "\n"
+              << "    " << g_terminal.paint(Tone::accent, "• Edited  : " + std::to_string(counts[0])) << "\n"
+              << "    " << g_terminal.paint(Tone::success, "• Added   : +" + std::to_string(counts[1])) << "\n"
+              << "    " << g_terminal.paint(Tone::error, "• Removed : -" + std::to_string(counts[2])) << "\n"
+              << g_terminal.paint(Tone::primary, "  DOCUMENTS") << "\n"
+              << "    " << g_terminal.paint(Tone::accent, "• Edited  : " + std::to_string(counts[3])) << "\n"
+              << "    " << g_terminal.paint(Tone::success, "• Added   : +" + std::to_string(counts[4])) << "\n"
+              << "    " << g_terminal.paint(Tone::error, "• Removed : -" + std::to_string(counts[5])) << "\n\n";
+}
+bool handleCommand(const std::string& input,RuntimePaths& p) {
+    const auto clean=trim(input);
+    const bool explicitCommand=!input.empty() && input.front()==':';
+    const auto cmd=explicitCommand?lower(clean):std::string{};
+    std::string requested;
+    if(cmd==":help"||cmd=="help")printHelp();
+    else if(cmd==":status"||cmd=="status")showStatus(p);
+    else if(cmd==":storage"||cmd=="storage")showStorage(p);
+    else if(explicitCommand && extractStoragePath(clean,requested))changeStorage(p,requested);
+    else if(cmd.rfind(":storage set",0)==0)std::cout<<"\n[ERROR] Invalid path syntax. Quote paths containing spaces.\n\n";
+    else if(cmd==":scan"||cmd=="scan")scanRawData(p);
+    else if(cmd==":model"||cmd=="model")showModel(p);
+    else if(cmd==":delivery"||cmd.rfind(":delivery ",0)==0)printDeliverySummary(clean);
+    else if(cmd.rfind(":review",0)==0)handleReview(clean,p);
+    else if(cmd.rfind(":capture",0)==0)beginRawCapture(clean,p);
+    else if(cmd.rfind(":input",0)==0)handleRawInput(clean,p);
+    else if(cmd.rfind(":person",0)==0)handlePerson(clean,p);
+    else if(cmd==":clear"||cmd=="clear"){
+#ifdef _WIN32
+        std::system("cls");
+#else
+        std::cout<<"\033[2J\033[H";
+#endif
+        printBanner();
+    } else if(cmd==":quit"||cmd==":exit"||cmd=="quit"||cmd=="exit")return false;
+    else if(cmd.rfind("::",0)==0) {
+        std::string raw=input;
+        const auto first=raw.find_first_not_of(" \t\r\n");
+        if(first!=std::string::npos) raw.erase(first,1);
+        reportCapture(rdlit::captureRawText(p.storage.rawInbox,raw), p);
+    } else if(!input.empty() && !explicitCommand) {
+        reportCapture(rdlit::captureRawText(p.storage.rawInbox,input), p);
+    } else if(!clean.empty()) {
+        std::cout<<"\n[ERROR] Unknown command. Use :help, or prefix raw text with :: when it begins with ':'.\n\n";
+    }
+    return true;
+}
+#include "tui_impl.inc"
+}
+int main(int argc,char** argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);SetConsoleCP(CP_UTF8);
+#endif
+std::error_code rootError;
+    const fs::path executablePath=fs::absolute(fs::path(argv[0]),rootError);
+    const fs::path root=rootError?fs::current_path():executablePath.parent_path();
+    RuntimePaths p;p.root=root;p.configFile=root/"config"/"rdlit.toml";p.models=root/"models";p.logs=root/"logs";
+    const auto config=rdlit::loadConfig(p.configFile,root);p.storage=rdlit::makeStorageLayout(config.storageRoot);
+    p.aiEnabled=config.aiEnabled;p.createStorageIfMissing=config.createStorageIfMissing;p.aiBackend=config.aiBackend;p.aiModel=config.aiModel;p.assistantModel=config.assistantModel;
+    std::error_code ec;
+    if(!config.createStorageIfMissing&&!fs::exists(p.storage.root,ec))p.storageState={false,"Storage root does not exist and create_if_missing is disabled."};
+    else p.storageState=rdlit::prepareStorage(p.storage);
+    if(argc>1&&std::string_view(argv[1])=="--self-test")return selfTest(p)?0:1;
+    if(p.storageState.ok) {
+        std::size_t refreshed=0,failed=0;
+        std::string migrationError;
+        if(!rdlit::refreshAllPersonDossiers(p.storage.persons,refreshed,failed,migrationError)) {
+            std::cout<<"[PROFILE WARNING] "<<migrationError<<"\n";
+        } else if(refreshed>0) {
+            std::cout<<"[PROFILE MIGRATION] "<<refreshed<<" profile dossiers checked; metadata preserved.\n";
+        }
+    }
+    if(tuiHasInteractiveConsole()) {
+        runTerminalUi(p);
+        return 0;
+    }
+    printBanner();std::cout<<"Type :help to begin.\n";
+    if(!p.storageState.ok)std::cout<<"[WARNING] Storage unavailable: "<<p.storageState.message<<"\n";
+    std::string line;
+    while(true){std::cout<<g_terminal.paint(Tone::primary,"RDLIT> ")<<std::flush;if(!std::getline(std::cin,line))break;if(line.size()>=3&&static_cast<unsigned char>(line[0])==239&&static_cast<unsigned char>(line[1])==187&&static_cast<unsigned char>(line[2])==191)line.erase(0,3);if(!handleCommand(line,p))break;}
+    std::cout<<"\nRDLIT session closed.\n";return 0;
+}
+
