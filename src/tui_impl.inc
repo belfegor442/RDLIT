@@ -37,9 +37,9 @@ struct TuiState {
 
 constexpr const char* kTuiSections[] = {
     "Overview", "Contacts", "Raw Inputs", "Review Queue",
-    "Raw Data", "Local Model", "Storage", "Help", "Interview", "Exit"
+    "Raw Data", "Local Model", "Storage", "Help", "Interview", "Settings", "Exit"
 };
-constexpr int kTuiSectionCount = 10;
+constexpr int kTuiSectionCount = 11;
 
 std::vector<std::size_t> tuiVisiblePeople(const TuiState& state) {
     std::vector<std::size_t> visible;
@@ -998,6 +998,7 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             const auto volumeLine = [&volumeBar](int panelWidth, std::string label, std::size_t count) {
                 const int inner = std::max(8, panelWidth - 4);
                 const std::string number = std::to_string(count);
+
                 const int cells = std::max(3, std::min(20,
                     inner - static_cast<int>(label.size()) - static_cast<int>(number.size()) - 4));
                 return label + " " + number + " " + volumeBar(count, cells);
@@ -1224,7 +1225,8 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
                 "F5        : refresh records and local model status",
                 "PgUp/PgDn : scroll long dashboards, results and chat history",
                 "Type      : answer the question RDLIT asks in Interview",
-                "Esc       : clear an explorer filter or the command line", "",
+                "Esc       : clear an explorer filter or the command line",
+                "Settings  : E toggle AI, X extraction model, A interview model", "",
                 "RDLIT INTERVIEW", "Open Interview. RDLIT asks who the dossier is about.",
                 "Choose an existing contact by exact name/ID or write: nuevo: Full Name",
                 "RDLIT asks one question at a time and adapts to each answer.",
@@ -1261,6 +1263,20 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
             break;
         }
         case 9:
+            lines = {"APPLICATION SETTINGS", "",
+                std::string("AI processing      : ") + (paths.aiEnabled ? "ENABLED" : "DISABLED"),
+                "Backend             : " + paths.aiBackend,
+                "Extraction model    : " + paths.aiModel,
+                "Interview model     : " + paths.assistantModel,
+                "Storage root        : " + pathToUtf8(paths.storage.root), "",
+                "E  Toggle local AI processing",
+                "X  Change extraction model",
+                "A  Change interview model", "",
+                "Changes are written to config/rdlit.toml.",
+                "Storage location can be changed from the Storage section.",
+                "AI requests remain local to the Ollama loopback endpoint."};
+            break;
+        case 10:
             lines = {"EXIT RDLIT", "Press Enter to close the terminal session.", "", "No data is deleted when the application exits."};
             break;
         default: break;
@@ -1281,7 +1297,7 @@ void tuiDraw(TuiState& state, const RuntimePaths& paths) {
     int row = contentY + 2;
     const int lastRow = contentY + contentHeight - 2;
     const std::size_t availableRows = static_cast<std::size_t>(std::max(0, lastRow - row));
-    const bool scrollableView = !state.result.empty() || state.section == 0 || state.section == 8;
+    const bool scrollableView = !state.result.empty() || state.section == 0 || state.section == 8 || state.section == 9;
     if (scrollableView) {
         const std::size_t viewportRows = displayLines.size() > availableRows && availableRows > 1
             ? availableRows - 1 : availableRows;
@@ -1407,6 +1423,65 @@ std::string tuiPrompt(const std::string& label) {
 #endif
 }
 
+bool tuiSaveAiSettings(const RuntimePaths& paths, bool enabled,
+    const std::string& extractionModel, const std::string& assistantModel) {
+    std::vector<std::string> lines;
+    {
+        std::ifstream input(paths.configFile, std::ios::binary);
+        if (!input) return false;
+        std::string line;
+        while (std::getline(input, line)) lines.push_back(line);
+        if (input.bad()) return false;
+    }
+    bool inAi = false;
+    bool aiFound = false, backendFound = false, modelFound = false;
+    bool assistantFound = false, enabledFound = false;
+    for (auto& line : lines) {
+        const std::string clean = trim(line);
+        if (clean.size() >= 2 && clean.front() == '[' && clean.back() == ']') {
+            if (inAi) break;
+            inAi = trim(clean.substr(1, clean.size() - 2)) == "ai";
+            aiFound = aiFound || inAi;
+            continue;
+        }
+        if (!inAi) continue;
+        const auto equals = clean.find('=');
+        if (equals == std::string::npos) continue;
+        const std::string key = trim(clean.substr(0, equals));
+        if (key == "backend") { line = "backend = \"ollama\""; backendFound = true; }
+        else if (key == "model") { line = "model = \"" + extractionModel + "\""; modelFound = true; }
+        else if (key == "assistant_model") { line = "assistant_model = \"" + assistantModel + "\""; assistantFound = true; }
+        else if (key == "enabled") { line = std::string("enabled = ") + (enabled ? "true" : "false"); enabledFound = true; }
+    }
+    if (!aiFound) {
+        lines.emplace_back();
+        lines.emplace_back("[ai]");
+    }
+    if (!backendFound) lines.emplace_back("backend = \"ollama\"");
+    if (!modelFound) lines.emplace_back("model = \"" + extractionModel + "\"");
+    if (!assistantFound) lines.emplace_back("assistant_model = \"" + assistantModel + "\"");
+    if (!enabledFound) lines.emplace_back(std::string("enabled = ") + (enabled ? "true" : "false"));
+    const fs::path temporary = paths.configFile.parent_path() / "rdlit.toml.settings.tmp";
+    {
+        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+        if (!output) return false;
+        for (const auto& line : lines) output << line << "\n";
+        output.flush();
+        if (!output) { output.close(); std::error_code ignored; fs::remove(temporary, ignored); return false; }
+    }
+#ifdef _WIN32
+    if (!MoveFileExW(temporary.c_str(), paths.configFile.c_str(),
+        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        std::error_code ignored; fs::remove(temporary, ignored); return false;
+    }
+#else
+    std::error_code ec;
+    fs::rename(temporary, paths.configFile, ec);
+    if (ec) { fs::remove(temporary, ec); return false; }
+#endif
+    return true;
+}
+
 void tuiActivateSection(TuiState& state, RuntimePaths& paths) {
     state.result.clear();
     state.resultTitle.clear();
@@ -1425,6 +1500,10 @@ void tuiActivateSection(TuiState& state, RuntimePaths& paths) {
         state.resultScroll = std::numeric_limits<std::size_t>::max();
         break;
     case 9:
+        state.workspaceFocus = false;
+        state.resultScroll = 0;
+        break;
+    case 10:
         state.modalOpen = true;
         state.modalTitle = "CLOSE RDLIT";
         state.modalLines = {"Close the current terminal session?", "", "No records or files will be deleted.", "", "Y / ENTER  Confirm exit", "N / ESC     Return to workspace"};
@@ -1769,6 +1848,39 @@ void runTerminalUi(RuntimePaths& paths) {
             continue;
         }
         if (key == 3) { state.running = false; continue; } // Ctrl+C
+        if (state.section == 9 && !state.editingCommand &&
+            (key == 'e' || key == 'E' || key == 'x' || key == 'X' ||
+             key == 'a' || key == 'A')) {
+            bool enabled = paths.aiEnabled;
+            std::string extractionModel = paths.aiModel;
+            std::string assistantModel = paths.assistantModel;
+            if (key == 'e' || key == 'E') {
+                enabled = !enabled;
+            } else {
+                const bool editingExtractor = key == 'x' || key == 'X';
+                const std::string value = trim(tuiPrompt(
+                    editingExtractor ? "Extraction model name: " : "Interview model name: "));
+                if (value.empty()) continue;
+                if (value.size() > 160 || value.find('"') != std::string::npos ||
+                    value.find_first_of("\r\n") != std::string::npos) {
+                    state.notification = "Invalid model name";
+                    continue;
+                }
+                if (editingExtractor) extractionModel = value;
+                else assistantModel = value;
+            }
+            if (tuiSaveAiSettings(paths, enabled, extractionModel, assistantModel)) {
+                paths.aiEnabled = enabled;
+                paths.aiBackend = "ollama";
+                paths.aiModel = extractionModel;
+                paths.assistantModel = assistantModel;
+                state.notification = "Settings saved";
+                tuiRefresh(state, paths);
+            } else {
+                state.notification = "Could not save settings";
+            }
+            continue;
+        }
         if (key >= 32 && key <= 0xFFFF) {
             if (!state.editingCommand) {
                 state.editingCommand = true;
