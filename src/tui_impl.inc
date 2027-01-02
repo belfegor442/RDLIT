@@ -1861,9 +1861,13 @@ void runTerminalUi(RuntimePaths& paths) {
                 const std::string value = trim(tuiPrompt(
                     editingExtractor ? "Extraction model name: " : "Interview model name: "));
                 if (value.empty()) continue;
-                if (value.size() > 160 || value.find('"') != std::string::npos ||
-                    value.find_first_of("\r\n") != std::string::npos) {
-                    state.notification = "Invalid model name";
+                const bool validModelTag = !value.empty() && value.size() <= 160 &&
+                    std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+                        return std::isalnum(ch) != 0 || ch == '_' || ch == '-' ||
+                            ch == '.' || ch == ':' || ch == '/';
+                    });
+                if (!validModelTag) {
+                    state.notification = "Invalid model tag; use letters, numbers, . _ - : /";
                     continue;
                 }
                 if (editingExtractor) extractionModel = value;
