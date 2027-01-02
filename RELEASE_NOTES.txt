@@ -1,6 +1,13 @@
 RDLIT 0.7.0
 Release date: 2027-01-02
 
+POST-RELEASE DEVELOPMENT UPDATE
+- Added a Settings window to the TUI.
+- Local AI processing can be enabled or disabled without editing the TOML file manually.
+- Extraction and Interview model tags can be changed from the Settings window.
+- Settings are persisted to config/rdlit.toml; storage location remains managed by the existing Storage section.
+- Rebuilt the Windows Release executable and reran CTest: 2/2 tests passed.
+
 FIRST DISTRIBUTABLE RELEASE
 RDLIT 0.7.0 packages the current native Windows application as a ready-to-run
 x64 distribution. The release includes the interactive TUI, local model setup
