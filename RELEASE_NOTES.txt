@@ -2,10 +2,11 @@ RDLIT 0.7.0
 Release date: 2027-01-02
 
 POST-RELEASE DEVELOPMENT UPDATE
-- Added a Settings window to the TUI.
-- Local AI processing can be enabled or disabled without editing the TOML file manually.
-- Extraction and Interview model tags can be changed from the Settings window.
-- Settings are persisted to config/rdlit.toml; storage location remains managed by the existing Storage section.
+- Replaced the temporary three-action settings screen with a categorized Settings workspace: General, Storage, AI, Privacy and Offline.
+- Storage settings now expose the active data directory and create-if-missing policy; both can be changed and persisted.
+- AI settings expose processing enablement and separate extraction/interview model tags.
+- Privacy and offline sections report enforced application policies as read-only instead of presenting unsupported switches.
+- Added category navigation and setting-specific keyboard actions.
 - Rebuilt the Windows Release executable and reran CTest: 2/2 tests passed.
 
 FIRST DISTRIBUTABLE RELEASE
