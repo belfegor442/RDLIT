@@ -2,13 +2,42 @@ RDLIT
 Raw Data Local Intelligence Terminal
 ====================================
 
-Release: 0.6.1
+Release: 0.7.0
 Platform: Windows 10/11 x64
 Implementation: C++20 / MSVC
 Build system: CMake
 Persistence: local filesystem (no SQLite)
 Local inference: Ollama over loopback only
 
+FIRST DISTRIBUTABLE RELEASE — 0.7.0
+===================================
+This package is a self-contained Windows x64 application bundle. Extract the
+complete ZIP to a writable folder and run Run-RDLIT.bat. No compiler or
+administrator rights are required for normal use.
+
+FIRST-TIME LOCAL AI SETUP
+1. Install Ollama for Windows from https://ollama.com/download.
+2. Open PowerShell and download the shared local model:
+     ollama pull qwen3:4b-instruct-2507-q4_K_M
+   This model powers both the Interview assistant and the extraction model.
+3. From the extracted RDLIT folder, create the RDLIT extraction model:
+     powershell -NoProfile -ExecutionPolicy Bypass -File .\models\build_rdlit_model.ps1
+4. Start Ollama if it is not already running:
+     ollama serve
+5. Run Run-RDLIT.bat.
+
+The model download is several gigabytes and is not included in the release ZIP.
+RDLIT does not download models automatically. Raw Data capture and filesystem
+features remain available when Ollama is not connected; AI extraction and
+Interview require the local model service.
+
+INTERVIEW
+The Interview section lets RDLIT ask one question at a time to build or extend
+a contact dossier. Select an existing contact or specify a new one. Answers
+remain temporary until the interview is finished; :cancel discards the session.
+On finish, the transcript enters the normal Raw Data intake, redaction,
+evidence-validation and review pipeline. Model output is a proposal, not
+verified truth, and items requiring review remain subject to human approval.
 PRODUCT PURPOSE
 RDLIT is a local-first contact intelligence terminal. It commits incoming
 text before interpretation, preserves a verifiable Raw Data record, and uses
@@ -16,7 +45,7 @@ local AI to propose structured contact facts. The application validates
 evidence, attribution, field identifiers and field-specific semantics before
 persisting facts or refreshing a dossier.
 
-RELEASE 0.6.1
+RELEASE 0.7.0
 - Progressive dossier: a new person starts with only `Full Name: ...`.
 - Dossiers are plain UTF-8 lists; each known attribute occupies one `Field: Value` line.
 - No fixed categories, sections, predefined empty fields or generated templates.
@@ -76,7 +105,7 @@ Start the local inference service:
   ollama serve
 
 Run the release executable:
-  .\build-v061-tui\Release\RDLIT.exe
+  .\Run-RDLIT.bat
 
 The application connects only to 127.0.0.1:11434 using a no-proxy WinHTTP
 session. It does not call a remote model API, download models automatically,
@@ -89,7 +118,7 @@ Main configuration:
 
 Relevant settings:
   [application]
-  version = "0.6.1"
+  version = "0.7.0"
 
   [storage]
   root = "../../data/Contactos"
@@ -100,9 +129,8 @@ Relevant settings:
   enabled = true
   remote_api = false
 
-The storage path is relative to the executable directory. The supplied
-configuration resolves the default data root to the project data/Contactos
-directory for the standard build layout.
+The storage path is relative to the executable directory. The supplied configuration resolves the default data root to the package-level
+data/Contactos directory when using the included release folder layout.
 
 Storage can also be inspected or changed at runtime:
   :storage
@@ -269,17 +297,17 @@ MODEL-ONLY REGRESSION
 
 APPLICATION INTEGRATION
 Uses a temporary storage root and restores the executable's configuration:
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\ai_app_integration.ps1 -Executable ".\build-v061-tui\Release\RDLIT.exe"
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\ai_app_integration.ps1 -Executable ".\Run-RDLIT.bat"
 
 OPEN-VOCABULARY ATTRIBUTE TEST
 Uses synthetic data, verifies dynamic fields in the dossier and checks secret
 redaction before Raw Data commit:
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\openfields_dynamic_e2e.ps1 -Executable ".\build-v061-tui\Release\RDLIT.exe"
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\openfields_dynamic_e2e.ps1 -Executable ".\Run-RDLIT.bat"
 
 ENTITY RESOLUTION SAFETY TEST
 Checks that an accent-only name variant is treated as a duplicate candidate,
 not silently merged or created as a second profile:
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\entity_resolution_e2e.ps1 -Executable ".\build-v061-tui\Release\RDLIT.exe"
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\entity_resolution_e2e.ps1 -Executable ".\Run-RDLIT.bat"
 
 CURRENT LIMITATIONS
 - Supported ingestion is terminal text only. File, URL, image, audio and video
