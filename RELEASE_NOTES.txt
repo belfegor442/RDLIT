@@ -1,3 +1,57 @@
+RDLIT 0.7.0
+Release date: 2027-01-02
+
+FIRST DISTRIBUTABLE RELEASE
+RDLIT 0.7.0 packages the current native Windows application as a ready-to-run
+x64 distribution. The release includes the interactive TUI, local model setup
+files, configuration, launcher and documentation.
+
+PRODUCT CHANGES
+- Added the RDLIT-led Interview section. RDLIT asks one adaptive question at a
+  time to complete an existing or newly created contact dossier.
+- Existing contacts are selected by exact name or record ID; duplicate names
+  can be disambiguated. New contacts are created only when the interview is
+  successfully finished.
+- Interview cancellation discards the temporary transcript and does not create
+  a new contact.
+- Interview answers enter the standard Raw Data intake pipeline, including
+  secret redaction, evidence checks, extraction and human review.
+- Added a dedicated interview prompt/model request path, separate from the
+  structured extraction prompt.
+- Advanced contact and Raw Data explorers, responsive columns, command-bar
+  editing and scrollable command output are included in the packaged build.
+- Updated release documentation and first-run local model instructions.
+
+BUG FIXES AND SAFEGUARDS
+- Preserved the existing progressive plain-text dossier format.
+- Kept the original Raw Data and evidence provenance pipeline as the only
+  intake path for interview answers.
+- New contacts are not created at interview start; cancellation leaves no
+  partial contact behind.
+- The model is constrained to one question per turn and must not request
+  passwords, tokens or other secrets.
+
+LOCAL AI
+- Base model: qwen3:4b-instruct-2507-q4_K_M.
+- Extraction model: rdlit-extractor:0.1.7.
+- Model weights are not bundled. Ollama and the base model must be installed
+  separately; see README.txt for first-run setup.
+
+VERIFICATION
+- Windows x64 MSVC Release build.
+- CTest filesystem/records and CLI integration tests.
+- Local interview question-generation smoke test.
+- Distribution archive and SHA-256 verification.
+
+KNOWN LIMITATIONS
+- Interview end-to-end interaction has not yet been independently verified
+  through a complete manual TUI session.
+- AI output remains probabilistic and must pass deterministic evidence checks
+  and human review where required.
+- No remote AI API, telemetry, automatic model downloads or cloud storage.
+- File/URL/multimedia ingestion, OCR and transcription are not included.
+
+----------------------------------------
 RDLIT 0.6.1
 Release date: 2026-12-25
 
