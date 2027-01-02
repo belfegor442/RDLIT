@@ -61,6 +61,7 @@ RELEASE 0.7.0
 CORE CAPABILITIES
 - Native Windows C++20 terminal application.
 - Interactive terminal UI (TUI) with navigation, workspace, system status and command bar.
+- Settings window: E toggles local AI processing; X edits the extraction model; A edits the interview model. Changes persist in config/rdlit.toml.
 - Keyboard navigation: arrow keys, Tab, Enter, F1 Help, F2 Search, F3 Capture, F5 Refresh.
 - The original command-line interface remains available when input/output are redirected or no interactive console is present.
 - Single-line and multiline raw text capture.
