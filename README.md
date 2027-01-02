@@ -35,7 +35,7 @@ extraction and Interview require the local model service.
 - Local Ollama extraction with evidence and attribution validation.
 - Human review for ambiguous or conflicting facts.
 - Adaptive Interview: RDLIT asks one question at a time to complete a dossier.
-- Settings window: toggle local AI processing and change extraction/interview model tags; changes persist in `config/rdlit.toml`.
+- Settings workspace with General, Storage, AI, Privacy and Offline sections. Storage path, automatic directory creation, AI enablement and model tags are editable; enforced privacy/offline policies are shown as read-only.
 - Secret redaction before durable Raw Data commit.
 - Local filesystem storage; no cloud account or remote AI API.
 
@@ -57,5 +57,3 @@ model weights.
 The release ZIP contains the Windows x64 executable, launcher, runtime
 configuration, local model prompt/Modelfile and setup script, README and
 release notes. Verify the archive using SHA256-0.7.0.txt.
-
-
