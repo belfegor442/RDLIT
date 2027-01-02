@@ -1,7 +1,7 @@
 RDLIT — ARCHITECTURE
 ====================
 
-RELEASE 0.6.1 — PROGRESSIVE PLAIN-TEXT DOSSIERS
+RELEASE 0.7.0 — ADAPTIVE CONTACT INTERVIEWS
 Target: Windows 10/11 x64, C++20, MSVC, CMake.
 Persistence: local filesystem. No SQLite.
 
@@ -157,3 +157,4 @@ Persistence: local filesystem. No SQLite.
     Local LLM output can be incorrect or overly conservative; code-level
     checks reduce but do not eliminate semantic error. No multi-process
     locking, transaction journal, encryption or schema migration framework.
+
